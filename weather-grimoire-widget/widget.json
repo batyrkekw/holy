@@ -1,0 +1,22 @@
+{"skill": "e73a1e9e.35134812", "harness": "1.1", 
+  "name": "Гримуар погоды",
+  "prompt": "Погодная обсерватория The Weather Grimoire в эстетике dark fantasy PS1: настоящая погода из Open-Meteo по геопозиции или выбранному городу. Маленький: температура, погода, маленькая Луна, город. Средний: погода, температура, ветер, влажность, фаза Луны. Большой: полная текущая погода (ощущается, мин и макс, влажность, ветер, осадки, время обновления), фаза Луны, восход и закат, прогноз на 7 дней, часы, возраст Луны, восход и заход Луны, длина дня и ночи. Замки, кроваво-красная Луна, пергамент, пиксельные облака, звёзды и дождь, атмосфера меняется с погодой. Настройки города и единиц температуры.",
+  "look": {
+    "level": 3,
+    "style": "Almanac Page",
+    "idea": "How cold it is, and which moon hangs above",
+    "hero": "The temperature under the city, in the sky over the castle",
+    "archetype": "number",
+    "palette": "charcoal and dark crimson sky that changes with the weather, black castle, blood red moon, muted gold, faded parchment page",
+    "type": "serif, as in an old book"
+  },
+  "hosts": ["api.open-meteo.com", "geocoding-api.open-meteo.com"],
+  "location": true,
+  "input": true,
+  "settings": [],
+  "connector": null,
+  "updates": [
+    {"kind": "clock", "origin": "inferred", "every": 60},
+    {"kind": "poll", "origin": "inferred", "minutes": 30}
+  ]
+}

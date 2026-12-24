@@ -1,0 +1,16 @@
+{
+  "level": 3,
+  "use": "personal",
+  "core": "Temperature now, feels like, weather state, day's low and high, humidity, wind speed and direction, chance of rain; moon phase with percent lit; sunrise and sunset; forecast for the coming days",
+  "asked": "dark fantasy, PlayStation 1 retro, gothic castles, blood red moon, gloomy sky, old parchment, pixel clouds stars and rain; black, charcoal, dark crimson, muted gold, ash grey, faded parchment; the weather changes the atmosphere; easy to read, not overloaded",
+  "theme": true,
+  "ownLook": true,
+  "build": "weather",
+  "things": ["castle towers with battlements", "blood red moon", "old parchment page", "pixel stars and rain", "arrow slit windows", "astronomer's moon dial"],
+  "ideas": [
+    {"name": "Tower Skyline", "body": "black castle towers with square battlements along the bottom, blood red moon above", "holds": "each tower's height is an hour's temperature, the moon disc shows the true phase", "detail": "no bricks, no shine, only flat square steps", "own": true, "ground": "#140D14, #3A1218, #C9A24B, #E6D8B8, #C23B32; the same in dark", "type": "default", "rows": "day name, square weather mark, low and high in parchment ink, no boxes", "fit": 5, "calm": false},
+    {"name": "Blood Moon Dial", "body": "one huge crimson moon at the right edge, cut by its shadow", "holds": "the lit part is the percent lit, a gold ring is its age", "detail": "no castle, no stars", "own": true, "ground": "#0B0A0E, #7A1518, #D9483F, #C9A24B; the same in dark", "type": "default", "rows": "gold labels at the left, values at the right", "fit": 4, "calm": false},
+    {"name": "Almanac Page", "body": "a faded parchment page with a crimson first line", "holds": "each line of the page is one day, a bar shows its low to high", "detail": "no torn edges or stains", "own": false, "ground": "#E2D3AE, #2B1A14, #7A1518, #8A6A2C; dark #1E1712", "type": "default", "rows": "ink day name, crimson high, faded low", "fit": 4, "calm": false},
+    {"name": "Quiet Night", "body": "plain charcoal ground with ash and parchment text, no object", "holds": "the big number is the temperature, one crimson line is the day's curve", "detail": "no picture at all", "own": false, "ground": "#17151A, #E6D8B8, #A59C96, #C23B32; the same in dark", "type": "default", "rows": "one line per day, plain text", "fit": 3, "calm": true}
+  ]
+}
