@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>The Forbidden Archive</title>
+  <link rel="icon" href="/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="portal">
+    <div class="candle" id="candle-five" role="img"></div>
+    <div class="portal-text">
+      <h1 data-inscribe>The Forbidden Archive</h1>
+      <p class="subtitle">Chronicle of Computational Power</p>
+      <div class="rune-band" aria-hidden="true"></div>
+    </div>
+    <div class="candle" id="candle-seven" role="img"></div>
+  </header>
+
+  <div class="tidings">
+    <p id="updated" role="status">Opening the archive…</p>
+    <button id="refresh" type="button">Refresh</button>
+  </div>
+  <div id="alerts" role="alert"></div>
+
+  <main>
+    <section class="panel limits" aria-labelledby="h-limits">
+      <h2 id="h-limits" data-inscribe>Claude Limits</h2>
+      <p class="source">Claude Code subscription, not API tokens</p>
+      <div id="limit-bars"></div>
+      <p class="note" id="limits-note"></p>
+    </section>
+
+    <section class="consumption" aria-labelledby="h-consumption">
+      <h2 id="h-consumption" data-inscribe>Token Consumption</h2>
+      <div class="spans" id="spans" role="group" aria-label="Period for consumption and history"></div>
+      <div id="rose"></div>
+      <p class="source" id="rose-note"></p>
+    </section>
+
+    <section class="panel chronicle" aria-labelledby="h-session">
+      <h2 id="h-session" data-inscribe>Session Chronicle</h2>
+      <p class="source">Claude Code transcripts on this machine</p>
+      <div id="chronicle"></div>
+    </section>
+
+    <section class="panel resets" aria-labelledby="h-reset">
+      <h2 id="h-reset" data-inscribe>Next Reset</h2>
+      <div id="resets"></div>
+    </section>
+
+    <section class="tiles" id="tiles" aria-label="Token totals"></section>
+
+    <section class="panel history" aria-labelledby="h-history">
+      <h2 id="h-history" data-inscribe>Usage History</h2>
+      <p class="source" id="history-note"></p>
+      <div id="history"></div>
+      <details>
+        <summary>Show as a table</summary>
+        <div class="scroll" id="history-table" tabindex="0"></div>
+      </details>
+    </section>
+
+    <section class="panel organization" aria-labelledby="h-api">
+      <h2 id="h-api" data-inscribe>API Usage</h2>
+      <p class="source">Claude Console organization, billed per token. Separate from the figures above</p>
+      <div id="organization"></div>
+    </section>
+
+    <section class="panel status" aria-labelledby="h-status">
+      <h2 id="h-status" data-inscribe>System Status</h2>
+      <div id="status"></div>
+    </section>
+  </main>
+
+  <div id="tooltip" hidden></div>
+  <script type="module" src="/js/main.js"></script>
+</body>
+</html>

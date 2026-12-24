@@ -1,0 +1,18 @@
+{
+  "name": "the-forbidden-archive",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chronicle of Computational Power: a desktop monitor for Claude usage",
+  "type": "module",
+  "engines": { "node": ">=20.12" },
+  "scripts": {
+    "start": "node bin/archive.mjs",
+    "compact": "node bin/archive.mjs --compact",
+    "server": "node bin/archive.mjs --no-window",
+    "audit": "node bin/audit.mjs",
+    "bridge:install": "node bin/bridge.mjs install",
+    "bridge:uninstall": "node bin/bridge.mjs uninstall",
+    "bridge:status": "node bin/bridge.mjs status",
+    "test": "node --test \"test/*.test.mjs\""
+  }
+}
