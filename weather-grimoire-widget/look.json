@@ -2,7 +2,7 @@
   "level": 3,
   "use": "personal",
   "core": "Temperature now, feels like, weather state, day's low and high, humidity, wind speed and direction, chance of rain; moon phase with percent lit; sunrise and sunset; forecast for the coming days",
-  "asked": "dark fantasy, PlayStation 1 retro, gothic castles, blood red moon, gloomy sky, old parchment, pixel clouds stars and rain; black, charcoal, dark crimson, muted gold, ash grey, faded parchment; the weather changes the atmosphere; easy to read, not overloaded",
+  "asked": "dark fantasy, PlayStation 1 retro, gothic castles, blood red moon, gloomy sky, old parchment, pixel clouds stars and rain; black, charcoal, dark crimson, muted gold, ash grey, faded parchment; the weather changes the atmosphere; easy to read, not overloaded; now: a finer, more aesthetic picture, dark fantasy low poly PS1",
   "theme": true,
   "ownLook": true,
   "build": "weather",
