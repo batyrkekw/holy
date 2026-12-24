@@ -1,53 +1,100 @@
-// Рисует сцены 3D-рендером и вписывает их пиксели в строку «const ART» файла widget.js.
-const fs = require('fs'), path = require('path'), vm = require('vm');
+// Рисует сцены 3D-рендером (256x144), красит их в тёмную гамму и сохраняет PNG в ../img.
+// Запуск: node build.cjs. Виджет берёт картинки из этого репозитория по адресу коммита (константа ART в widget.js).
+const fs = require('fs'), path = require('path'), vm = require('vm'), zlib = require('zlib');
 const src = ['01-core', '02-surface', '03-fonts', '04-codec', '05-text', '06-engine', '07-scenes'].map((f) => fs.readFileSync(path.join(__dirname, f + '.js'), 'utf8')).join('\n');
-vm.runInThisContext(src + ';globalThis.X={SCENES,PALETTE,FONTS}');
-const { SCENES, PALETTE, FONTS } = globalThis.X;
-const W = 114, H = 54, K = 44;
-const CH = '0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz';
-const GAIN = { abyss: 1.5, melancholy: 1.25, melody: 1.25, kingdom: 1.15, bonfire: 1.25, boss: 1.15 };
-const TOP = { bonfire: 0.75, kingdom: 0.1, boss: 0.45, melancholy: 0.7, exploration: 0.45, dungeon: 0.7, melody: 0.8, abyss: 0.7 };
-// Частые пары пикселей заменяются свободными знаками, иначе файл выходит за 64 КБ.
-const SPARE = "!#$%&()*+,-./:;<=>?@[]^_{|}~'";
-const squeeze = (text) => {
-  let list = [...text]; const pairs = [];
-  for (const mark of SPARE + CH.slice(K)) {
-    const n = {}; for (let i = 0; i + 1 < list.length; i++) { const q = list[i] + list[i + 1]; n[q] = (n[q] || 0) + 1; }
-    const best = Object.keys(n).sort((a, b) => n[b] - n[a])[0], out = [];
-    for (let i = 0; i < list.length; i++) if (list[i] + list[i + 1] === best) { out.push(mark); i++; } else out.push(list[i]);
-    list = out; pairs.push(mark + best);
-  }
-  return [list.join(''), pairs.reverse().join('')];
+vm.runInThisContext(src + ';globalThis.X={SCENES,FONTS,Scene3D}');
+const { SCENES, FONTS, Scene3D } = globalThis.X;
+Scene3D.prototype.toSurface = function () { return { w: this.w, h: this.h, fb: this.fb }; };
+const OUT = path.join(__dirname, '..', 'img'), UP = 4, BG = [7, 7, 8];
+const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v), step = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
+
+// gain: яркость, gamma: глубина теней, sat: насыщенность, tint: оттенок теней. fx, fy: где главный предмет сцены.
+const LOOK = {
+  melody: { gain: 1.12, gamma: 1.22, sat: 1.0, tint: [4, 5, 9], fx: 128, fy: 84 },
+  melancholy: { gain: 1.1, gamma: 1.3, sat: 0.9, tint: [2, 5, 9], fx: 124, fy: 86 },
+  bonfire: { gain: 1.2, gamma: 1.2, sat: 1.05, tint: [3, 6, 10], fx: 112, fy: 88 },
+  boss: { gain: 1.02, gamma: 1.38, sat: 1.0, tint: [5, 1, 2], fx: 126, fy: 74 },
+  exploration: { gain: 0.86, gamma: 1.75, sat: 0.82, tint: [4, 4, 8], fx: 118, fy: 72, near: 88 },
+  kingdom: { gain: 1.0, gamma: 1.4, sat: 0.95, tint: [2, 5, 10], fx: 146, fy: 60 },
+  dungeon: { gain: 1.05, gamma: 1.3, sat: 0.95, tint: [3, 3, 6], fx: 126, fy: 82 },
+  abyss: { gain: 1.5, gamma: 1.12, sat: 1.0, tint: [4, 2, 8], fx: 128, fy: 82 },
+  relic: { gain: 1.15, gamma: 1.2, sat: 0.95, tint: [3, 4, 7], fx: 128, fy: 72 },
+  archive: { gain: 1.08, gamma: 1.22, sat: 0.95, tint: [4, 3, 6], fx: 128, fy: 84 },
 };
-const art = {};
-for (const key of ['melody', 'bonfire', 'dungeon', 'boss', 'kingdom', 'melancholy', 'exploration', 'abyss']) {
-  const s = SCENES[key].draw(), k = s.w / W, y0 = (s.h - H * k) * TOP[key], g = GAIN[key] || 1.1, px = [];
+const GRID = ['melody', 'melancholy', 'bonfire', 'boss', 'exploration', 'kingdom', 'dungeon', 'abyss'];
+
+const grade = (key) => {
+  const s = SCENES[key].draw(), o = LOOK[key], n = s.w * s.h, c = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const p = [0, 1, 2].map((k) => clamp01(s.fb[i * 3 + k] / 255)), l = p[0] * 0.3 + p[1] * 0.59 + p[2] * 0.11;
+    const m = l > 0 ? (Math.pow(l, o.gamma) / l) * o.gain : 0;
+    for (let k = 0; k < 3; k++) c[i * 3 + k] = Math.max(0, (l + (p[k] - l) * o.sat) * m * 255 + o.tint[k] * (1 - l));
+  }
+  // Свечение: яркие места мягко засвечивают соседей.
+  let hot = c.map((v, i) => { const j = i - (i % 3); return Math.max(c[j], c[j + 1], c[j + 2]) > 130 ? v : 0; });
+  for (const r of [2, 5]) for (const [dx, dy] of [[1, 0], [0, 1]]) {
+    const out = new Float32Array(hot.length);
+    for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) for (let k = 0; k < 3; k++) {
+      let sum = 0; for (let d = -r; d <= r; d++) { const X = x + dx * d, Y = y + dy * d; if (X >= 0 && Y >= 0 && X < s.w && Y < s.h) sum += hot[(Y * s.w + X) * 3 + k]; }
+      out[(y * s.w + x) * 3 + k] = sum / (2 * r + 1);
+    }
+    hot = out;
+  }
+  for (let i = 0; i < c.length; i++) c[i] += hot[i] * 0.4;
+  return { w: s.w, h: s.h, c, get(x, y, k) { x = Math.round(x); y = Math.round(y); return x < 0 || y < 0 || x >= s.w || y >= s.h ? 0 : c[(y * s.w + x) * 3 + k]; } };
+};
+
+const canvas = (w, h) => { const c = new Float32Array(w * h * 3); for (let i = 0; i < c.length; i++) c[i] = BG[i % 3]; return { w, h, c }; };
+// Кладёт в окно (x, y, w, h) кусок сцены от (sx, sy). keep(u, v): сколько картинки остаётся, остальное уходит в фон.
+const put = (to, art, x, y, w, h, sx, sy, k, keep) => {
+  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) {
+    const X = sx + i * k, Y = sy + j * k, inside = step(0, 14, Math.min(X + 1, art.w - X)) * step(-1, 6, Math.min(Y + 1, art.h - Y)), m = keep(i, j) * inside;
+    for (let a = 0; a < 3; a++) {
+      let v = 0; const q = Math.max(1, Math.round(k)); for (let b = 0; b < q; b++) for (let d = 0; d < q; d++) v += art.get(Math.floor(X) + d, Math.floor(Y) + b, a);
+      const t = ((y + j) * to.w + x + i) * 3 + a; to.c[t] = BG[a] + (Math.max(BG[a], v / q / q) - BG[a]) * m;
+    }
+  }
+};
+const logo = (to, x, y) => {
+  const ink = [[214, 188, 130], [150, 118, 66]], cells = [];
+  for (const ch of 'THE LAST MELODY') { if (ch === ' ') { x += 7; continue; } const g = FONTS.logo.glyphs[ch]; for (let i = 0; i < g.dots.length; i += 2) cells.push([x + g.left + g.dots[i], y + 16 + g.dots[i + 1] - g.rise]); x += g.advance; }
+  const dot = (X, Y, c, m) => { if (X < 0 || Y < 0 || X >= to.w || Y >= to.h) return; const t = (Y * to.w + X) * 3; for (let a = 0; a < 3; a++) to.c[t + a] += (c[a] - to.c[t + a]) * m; };
+  for (const [X, Y] of cells) for (const [i, j] of [[1, 0], [0, 1], [1, 1], [-1, 0], [0, -1], [2, 1], [1, 2]]) dot(X + i, Y + j, [2, 2, 3], 0.75);
+  for (const [X, Y] of cells) { const v = clamp01((Y - y) / 18); dot(X, Y, ink[0].map((c, a) => c + (ink[1][a] - c) * v), 1); }
+  return x;
+};
+// Дизеринг 4x4 и 5-битный цвет, как у PlayStation, затем увеличение без сглаживания.
+const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16 - 0.5);
+const crc = (b) => { let c = ~0; for (const v of b) { c ^= v; for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1)); } return ~c >>> 0; };
+const chunk = (t, d) => { const b = Buffer.concat([Buffer.from(t), d]), o = Buffer.alloc(b.length + 8); o.writeUInt32BE(d.length); b.copy(o, 4); o.writeUInt32BE(crc(b), b.length + 4); return o; };
+const save = (name, im) => {
+  const W = im.w * UP, H = im.h * UP, Q = 6, raw = Buffer.alloc((W * 3 + 1) * H);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
-    const c = [0, 0, 0]; let n = 0;
-    for (let j = Math.floor(y0 + y * k); j < Math.floor(y0 + (y + 1) * k); j++) for (let i = Math.floor(x * k); i < Math.floor((x + 1) * k); i++) { const p = PALETTE[s.get(i, j)]; for (let a = 0; a < 3; a++) c[a] += p[a]; n++; }
-    px.push(c.map((v) => Math.min(255, (v / n) * g + 3)));
+    const i = (y / UP) | 0, j = (x / UP) | 0, d = BAYER[(i & 3) * 4 + (j & 3)] * 0.8;
+    for (let a = 0; a < 3; a++) raw[y * (W * 3 + 1) + 1 + x * 3 + a] = Math.min(255, Math.max(0, Math.round(im.c[(i * im.w + j) * 3 + a] / Q + d) * Q));
   }
-  let pal = px.slice().sort((a, b) => a[0] + a[1] + a[2] - b[0] - b[1] - b[2]).filter((_, i) => i % Math.floor(px.length / K) === 0).slice(-K);
-  const near = (c) => { let b = 0, bd = 1e9; pal.forEach((p, i) => { const d = (p[0] - c[0]) ** 2 * 2 + (p[1] - c[1]) ** 2 * 4 + (p[2] - c[2]) ** 2 * 3; if (d < bd) { bd = d; b = i; } }); return b; };
-  for (let it = 0; it < 14; it++) {
-    const sum = pal.map(() => [0, 0, 0, 0]);
-    let far = null, fd = -1;
-    for (const c of px) { const i = near(c), q = sum[i]; q[0] += c[0]; q[1] += c[1]; q[2] += c[2]; q[3]++; const p = pal[i], d = (p[0] - c[0]) ** 2 + (p[1] - c[1]) ** 2 + (p[2] - c[2]) ** 2; if (d > fd) { fd = d; far = c; } }
-    pal = sum.map((q, i) => (q[3] ? [q[0] / q[3], q[1] / q[3], q[2] / q[3]] : pal[i]));
-    if (it < 10) pal[sum.reduce((m, q, i) => (q[3] < sum[m][3] ? i : m), 0)] = far;
-  }
-  art[key] = [pal.map((p) => p.map((v) => Math.round(v).toString(16).padStart(2, '0')).join('')).join(''), ...squeeze(px.map((c) => CH[near(c)]).join(''))];
-}
-// Логотип: слова готическим растровым шрифтом Jacquard 24 (OFL), строки бит.
-const word = (text) => {
-  const rows = Array.from({ length: 20 }, () => []); let x = 0;
-  for (const ch of text) { const g = FONTS.logo.glyphs[ch]; for (let i = 0; i < g.dots.length; i += 2) rows[16 + g.dots[i + 1] - g.rise][x + g.left + g.dots[i]] = 1; x += g.advance; }
-  const w = Math.max(...rows.map((r) => r.length)); return [w, rows.map((r) => Array.from({ length: w }, (_, i) => (r[i] ? 1 : 0)).join('')).join('')];
+  const head = Buffer.alloc(13); head.writeUInt32BE(W); head.writeUInt32BE(H, 4); head[8] = 8; head[9] = 2;
+  const png = Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(raw, { level: 9 })), chunk('IEND', Buffer.alloc(0))]);
+  fs.writeFileSync(path.join(OUT, name + '.png'), png); return png.length;
 };
-const logo = ['THE', 'LAST', 'MELODY'].map(word);
-console.log('logo', logo.map((l) => l[0]));
-const file = path.join(__dirname, '..', 'widget.js');
-let code = fs.readFileSync(file, 'utf8');
-code = code.replace(/^const ART = .*$/m, () => 'const ART = ' + JSON.stringify(art) + ';').replace(/^const LOGO = .*$/m, () => 'const LOGO = ' + JSON.stringify(logo) + ';');
-fs.writeFileSync(file, code);
-console.log('widget.js', code.length);
+
+fs.mkdirSync(OUT, { recursive: true });
+const art = {}; let total = 0;
+for (const key of Object.keys(LOOK)) {
+  const a = (art[key] = grade(key)), o = LOOK[key];
+  // Маленький: 122x122, предмет сверху, низ уходит в темноту под надпись.
+  const s = canvas(122, 122); put(s, a, 0, 0, 122, 122, (o.near || o.fx) - 61, o.fy - 50, 1, (i, j) => 1 - step(62, 92, j)); total += save(key + '-small', s);
+  // Средний: предмет справа, слева темно под текст.
+  const m = canvas(256, 122); put(m, a, 0, 0, 256, 122, o.fx - 186, Math.max(0, Math.min(22, o.fy - 66)), 1, (i) => step(58, 142, i)); total += save(key + '-medium', m);
+  // Большой: тот же кадр выше, логотип сверху, низ растворяется в меню.
+  const l = canvas(256, 150); put(l, a, 0, 0, 256, 150, o.fx - 178, -6, 1, (i, j) => step(40, 138, i) * (1 - step(124, 149, j)) * (0.35 + 0.65 * step(18, 44, j))); logo(l, 15, 13); total += save(key + '-large', l);
+}
+// Меню волн: 4x2 для большого, 2x4 для самого большого и iPad. Подпись стоит внизу плитки.
+const menu = (name, cols, w, h, gap, k, dy) => {
+  const rows = GRID.length / cols, g = canvas(cols * w + (cols - 1) * gap, rows * h + (rows - 1) * gap);
+  GRID.forEach((key, q) => { const o = LOOK[key]; put(g, art[key], (q % cols) * (w + gap), Math.floor(q / cols) * (h + gap), w, h, (cols === 2 ? o.fx : o.near || o.fx) - (w * k) / 2 + (cols === 2 ? -22 * k : 0), o.fy - (h * k) * dy, k, cols === 2 ? (i) => 0.12 + 0.88 * step(20, 74, i) : (i, j) => 1 - 0.9 * step(h * 0.5, h * 0.86, j)); });
+  total += save(name, g);
+};
+menu('menu-4', 4, 54, 51, 6, 2, 0.42);
+menu('menu-2', 2, 114, 48, 6, 2, 0.5);
+console.log('PNG, KB:', Math.round(total / 1024));
