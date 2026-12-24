@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import vm from "node:vm";
 
 const source = readFileSync(new URL("./BilimClass.js", import.meta.url), "utf8");
 // Берём только функции, без блока запуска, которому нужен Scriptable.
 const library = source.slice(0, source.indexOf("// ---------- Запуск"));
-const names = "currentLesson, nextRefresh, visibleLessons, formatPercent, pageRecorder, addToReport, parseLessons, scheduleUrl";
+const names = "currentLesson, nextRefresh, visibleLessons, formatPercent, parseWeek, pickDay, scheduleUrl";
 const lib = new Function(`${library}; return { ${names} };`)();
 
 const at = (h, m) => new Date(2026, 0, 12, h, m);
@@ -43,10 +42,11 @@ test("расписание: нужный день, подгруппы, скры�
       item("10:00", "Скрытый", { isVisible: false }), item("11:00", "Без времени", { time: null }),
     ] },
   ] } };
-  const day = lib.parseLessons(json, "12.01.2026");
+  const week = lib.parseWeek(json, at(9, 0));
+  const day = week["12.01.2026"];
   assert.deepEqual(day.lessons.map((l) => [l.start, l.name, l.room]), [["08:00", "Алгебра", "12"], ["9:45", "Физика", ""]]);
-  assert.deepEqual(lib.parseLessons(json, "11.01.2026"), { lessons: [], holiday: true });
-  assert.deepEqual(lib.parseLessons(json, "01.02.2026"), { lessons: [], holiday: false });
+  assert.deepEqual(week["11.01.2026"], { lessons: [], holiday: true });
+  assert.deepEqual(week["18.01.2026"], { lessons: [], holiday: false });
 });
 
 test("запрос расписания меняет только дату", () => {
@@ -60,38 +60,12 @@ test("проценты", () => {
   assert.equal(lib.formatPercent(null), "–");
 });
 
-test("отчёт сохраняет структуру и не содержит личных данных", async () => {
-  const secrets = ["Ivanov", "Иван", "hunter2", "eyJabc", "030405500123", "87.35", "7771234567", "Алгебра"];
-  const reply = {
-    token: "eyJabc.def.ghi",
-    user: { name: "Иван", iin: "030405500123" },
-    byDate: { "2026-01-12": [{ subject: "Алгебра", start: "08:00", percent: 87.35, mark: 5 }] },
-    "Ivanov Иван": { phone: "7771234567" },
-  };
-  const context = vm.createContext({
-    URL, URLSearchParams, Headers, Request, Response, setTimeout,
-    location: new URL("https://www.bilimclass.kz/login"),
-    XMLHttpRequest: class { open() {} send() {} setRequestHeader() {} },
-    fetch: async () => new Response(JSON.stringify(reply)),
-  });
-  context.window = context;
-  const tick = () => vm.runInContext(
-    `(${lib.pageRecorder})(); JSON.stringify({ records: __bcw.records.splice(0), session: __bcw.session, page: __bcw.page() })`, context);
-  tick();
-  await context.fetch("https://api.bilimclass.kz/api/v4/school/12345/marks?quarter=2&login=Ivanov&studentId=1234", {
-    method: "post",
-    headers: { Authorization: "Bearer eyJabc" },
-    body: JSON.stringify({ login: "Ivanov", password: "hunter2" }),
-  });
-  await new Promise((ok) => setTimeout(ok, 20));
-
-  const report = { requests: {}, pages: [], session: null };
-  lib.addToReport(report, JSON.parse(tick()));
-  const [r] = Object.values(report.requests);
-  assert.equal(r.path, "/api/v4/school/{n}/marks");
-  assert.equal(r.query.quarter, "2");
-  assert.equal(r.query.studentId, "'число'");
-  assert.equal(r.headers.authorization, "Bearer …");
-  assert.deepEqual(r.response.byDate["{date}"]["[]"], { subject: "text", start: "HH:mm", percent: "float", mark: "int 0-5" });
-  for (const s of secrets) assert.ok(!JSON.stringify(report).includes(s), `утечка: ${s}`);
+test("без входа: сегодняшний день, потом тот же день прошлых недель", () => {
+  const lesson = (name) => ({ lessons: [{ name }], holiday: false });
+  const empty = { lessons: [], holiday: true };
+  assert.equal(lib.pickDay({ "12.01.2026": lesson("А"), "05.01.2026": lesson("Б") }, at(9, 0)).lessons[0].name, "А");
+  assert.equal(lib.pickDay({ "12.01.2026": empty, "05.01.2026": lesson("Б") }, at(9, 0)).lessons.length, 0);
+  const old = lib.pickDay({ "05.01.2026": empty, "29.12.2025": lesson("В") }, at(9, 0));
+  assert.deepEqual([old.lessons[0].name, old.from], ["В", "29.12.2025"]);
+  assert.equal(lib.pickDay({ "13.01.2026": lesson("Г") }, at(9, 0)), null);
 });
