@@ -1,55 +1,58 @@
 // Виджет BilimClass для iPhone (приложение Scriptable).
-// Показывает уроки на сегодня. Умеет и колонку оценок, но данные для неё пока не подключены.
+// Уроки на сегодня: начало, конец, кабинет и оценки, выставленные за урок.
 //
 // Вход выполняется на самом сайте BilimClass. Ключ входа хранится только на этом
-// телефоне (Keychain) и отправляется только на api.bilimclass.kz. Пароль не сохраняется.
+// телефоне (Keychain) и отправляется только на серверы bilimclass.kz.
+// Пароль не сохраняется.
 //
-// Вход у BilimClass живёт около 3 часов, поэтому при входе расписание сохраняется
-// на несколько недель вперёд и дальше показывается без входа.
+// Вход у BilimClass живёт около 3 часов. Поэтому расписание сохраняется на несколько
+// недель вперёд, а для свежих оценок вход продлевается нажатием на виджет.
 
 const SITE = "https://www.bilimclass.kz/login";
 const SCHEDULE_URL = "https://api.bilimclass.kz/api/v4/os/clientoffice/schedule";
-const SESSION_KEY = "bilimclass.session";
+const MARKS_URL = "https://journal-service.bilimclass.kz/diary/quarter";
+const SESSION_KEY = "bilimclass.login";
 const CACHE_KEY = "bilimclass.days";
+const OLD_KEYS = ["bilimclass.session", "bilimclass.cache"];
 const WEEKS_AHEAD = 4;
-const ROWS = { small: 5, medium: 5, large: 12, extraLarge: 12 };
 
-// ---------- Данные ----------
+// ---------- Хранение и даты ----------
 
 const readSaved = (key) => (Keychain.contains(key) ? JSON.parse(Keychain.get(key)) : null);
 const save = (key, value) => Keychain.set(key, JSON.stringify(value));
+const forget = (keys) => keys.forEach((k) => Keychain.contains(k) && Keychain.remove(k));
 
 const two = (n) => String(n).padStart(2, "0");
 const ruDate = (d) => `${two(d.getDate())}.${two(d.getMonth() + 1)}.${d.getFullYear()}`;
-
-// Тот же запрос, что делает сайт, но на нужную дату.
-function scheduleUrl(session, date) {
-  const params = { ...session.params, date };
-  return SCHEDULE_URL + "?" + Object.keys(params)
-    .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(params[k])}`).join("&");
-}
-
+const clock = (d) => `${two(d.getHours())}:${two(d.getMinutes())}`;
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n, 12);
+const minutes = (hhmm) => {
+  const [h, m] = hhmm.split(":").map(Number);
+  return h * 60 + m;
+};
+
+// ---------- Разбор ответов сайта ----------
 
 function parseLessons(day) {
-  const seen = new Set();
-  return (day.schedule || [])
-    .filter((l) => l.isVisible !== false && l.time && l.time.timeStart && l.time.timeEnd)
-    .map((l) => ({
+  const lessons = [];
+  for (const l of day.schedule || []) {
+    if (l.isVisible === false || !l.time || !l.time.timeStart || !l.time.timeEnd) continue;
+    const lesson = {
       start: l.time.timeStart,
       end: l.time.timeEnd,
       name: (l.subject && l.subject.label) || "Урок",
       room: String((l.cabinet && (l.cabinet.number || l.cabinet.name)) || ""),
-    }))
-    // Один урок может прийти дважды, по разу на подгруппу.
-    .filter((l) => {
-      const key = l.start + l.name;
-      return !seen.has(key) && seen.add(key);
-    })
-    .sort((a, b) => minutes(a.start) - minutes(b.start));
+      ids: [l.scheduleUuid],
+    };
+    // Один урок может прийти дважды, по разу на подгруппу. Оценка может быть у любой.
+    const same = lessons.find((x) => x.start === lesson.start && x.name === lesson.name);
+    if (same) same.ids.push(l.scheduleUuid);
+    else lessons.push(lesson);
+  }
+  return lessons.sort((a, b) => minutes(a.start) - minutes(b.start));
 }
 
-// Ответ сайта за неделю: { "24.12.2026": { lessons, holiday }, … }.
+// Неделя: { "24.12.2026": { lessons, holiday }, … }.
 // Дни, которых в ответе нет (например, воскресенье), считаются пустыми.
 function parseWeek(json, date) {
   const week = {};
@@ -61,7 +64,101 @@ function parseWeek(json, date) {
   return week;
 }
 
-// Что показать на дату, если свежего ответа нет.
+// Оценки: { код урока: [{ label, mark, max }, …] }.
+function parseMarks(json) {
+  const out = {};
+  for (const [key, v] of Object.entries(json.data || {})) {
+    const marks = [["formattedScore", ""], ["sor", "СОР"], ["soch", "СОЧ"], ["po", "ПО"]]
+      .filter(([field]) => v[field] && v[field].mark != null)
+      .map(([field, label]) => ({ label, mark: v[field].mark, max: v[field].markMax }));
+    if (marks.length) out[v.scheduleUuid || key] = marks;
+  }
+  return out;
+}
+
+const marksOf = (lesson, marks) => (lesson.ids || []).flatMap((id) => (marks || {})[id] || []);
+
+// Обычная оценка из 10 пишется одним числом, остальные вместе с максимумом.
+function markText(m, short) {
+  const value = m.max && (m.label || m.max !== 10) ? `${m.mark}/${m.max}` : String(m.mark);
+  return m.label && !short ? `${m.label} ${value}` : value;
+}
+
+// ---------- Загрузка ----------
+
+const query = (params) =>
+  Object.keys(params).map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(params[k])}`).join("&");
+
+// Те же запросы, что делает сайт, но на нужную дату.
+const scheduleUrl = (saved, date) => `${SCHEDULE_URL}?${query({ ...saved.params, date: ruDate(date) })}`;
+
+function marksUrl(saved, now) {
+  const iso = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  const { dateFrom, dateTo } = saved.params;
+  const today = iso(now);
+  // Пока идёт та же четверть, период оставляем как у сайта, иначе берём две недели вокруг сегодня.
+  if (dateFrom.slice(0, 10) <= today && today <= dateTo.slice(0, 10)) return `${MARKS_URL}?${query(saved.params)}`;
+  return `${MARKS_URL}?${query({
+    ...saved.params,
+    dateFrom: iso(addDays(now, -7)) + dateFrom.slice(10),
+    dateTo: iso(addDays(now, 7)) + dateTo.slice(10),
+  })}`;
+}
+
+class SiteError extends Error {}
+
+async function getJson(url, saved, auth) {
+  const req = new Request(url);
+  req.headers = { ...saved.headers, authorization: auth };
+  req.timeoutInterval = 15;
+  let text;
+  try {
+    text = await req.loadString();
+  } catch (e) {
+    throw new SiteError("Нет связи с BilimClass");
+  }
+  const status = req.response.statusCode;
+  if (status === 401) throw Object.assign(new SiteError("Вход устарел"), { expired: true });
+  if (status === 403) throw new SiteError("Нет доступа, выключи VPN");
+  if (status !== 200) throw new SiteError(`Ошибка BilimClass (${status})`);
+  return JSON.parse(text);
+}
+
+// Обновляет сохранённые данные. Возвращает текст проблемы или null.
+async function update(now, weeks) {
+  const session = readSaved(SESSION_KEY);
+  if (!session) return "Нужен вход";
+  if (session.expired) return "Вход устарел";
+  const saved = { marks: {}, ...(readSaved(CACHE_KEY) || { days: {} }) };
+  let problem = null;
+  try {
+    for (let i = 0; i < weeks; i++) {
+      const date = addDays(now, i * 7);
+      Object.assign(saved.days, parseWeek(await getJson(scheduleUrl(session.schedule, date), session.schedule, session.auth), date));
+    }
+    if (session.marks) {
+      const fresh = parseMarks(await getJson(marksUrl(session.marks, now), session.marks, session.auth));
+      Object.assign(saved.marks, fresh);
+      saved.updated = { date: ruDate(now), time: clock(now) };
+    }
+  } catch (e) {
+    problem = e instanceof SiteError ? e.message : "BilimClass ответил непонятно";
+    if (e.expired) save(SESSION_KEY, { ...session, expired: true });
+  }
+  // Старше 4 недель не храним. Оценки держим только для сохранённых уроков.
+  const days = {};
+  const marks = {};
+  for (let i = -28; i <= 7 * WEEKS_AHEAD + 7; i++) {
+    const key = ruDate(addDays(now, i));
+    if (!saved.days[key]) continue;
+    days[key] = saved.days[key];
+    for (const l of days[key].lessons) for (const id of l.ids || []) if (saved.marks[id]) marks[id] = saved.marks[id];
+  }
+  save(CACHE_KEY, { updated: saved.updated, days, marks });
+  return problem;
+}
+
+// Что показать на дату по сохранённым данным.
 function pickDay(days, now) {
   const today = days[ruDate(now)];
   if (today) return { ...today, from: null };
@@ -73,211 +170,330 @@ function pickDay(days, now) {
   return null;
 }
 
-// Скачивает недели начиная с текущей. Возвращает текст проблемы или null.
-async function updateDays(now, weeks) {
-  const session = readSaved(SESSION_KEY);
-  if (!session) return "Открой Scriptable и войди в BilimClass";
-  const saved = readSaved(CACHE_KEY) || { days: {} };
-  let problem = null;
-  for (let i = 0; i < weeks && !problem; i++) {
-    const date = addDays(now, i * 7);
-    try {
-      const req = new Request(scheduleUrl(session, ruDate(date)));
-      req.headers = session.headers;
-      req.timeoutInterval = 15;
-      const text = await req.loadString();
-      const status = req.response.statusCode;
-      if (status === 200) Object.assign(saved.days, parseWeek(JSON.parse(text), date));
-      else if (status === 401) problem = "Вход устарел, войди заново";
-      else if (status === 403) problem = "Нет доступа (403): выключи VPN или войди заново";
-      else problem = `Ошибка BilimClass (${status})`;
-    } catch (e) {
-      problem = "Нет связи с BilimClass";
-    }
-    if (!problem && i === 0) saved.updated = ruDate(now).slice(0, 5);
-  }
-  // Старше 4 недель не храним.
-  const keep = {};
-  for (let i = -28; i <= 7 * WEEKS_AHEAD + 7; i++) {
-    const key = ruDate(addDays(now, i));
-    if (saved.days[key]) keep[key] = saved.days[key];
-  }
-  save(CACHE_KEY, { ...saved, days: keep });
-  return problem;
-}
-
 async function loadDiary(now) {
-  const problem = await updateDays(now, 1);
+  const problem = await update(now, 1);
   const saved = readSaved(CACHE_KEY);
   const day = saved && pickDay(saved.days, now);
-  if (!day) return { lessons: [], holiday: false, grades: null, failed: true, note: problem };
-  const note = day.from ? `Как ${day.from.slice(0, 5)}. Войди заново, чтобы обновить`
-    : problem ? `Обновлено ${saved.updated}` : null;
-  return { ...day, grades: null, note };
+  if (!day) return { lessons: [], failed: problem || "Нет данных" };
+  const lessons = day.lessons.map((l) => ({ ...l, marks: day.from ? [] : marksOf(l, saved.marks) }));
+  let note = null;
+  if (day.from) note = `Как ${day.from.slice(0, 5)}. Нажми, чтобы обновить`;
+  else if (problem && saved.updated) {
+    const { date, time } = saved.updated;
+    note = `Оценки от ${date === ruDate(now) ? time : date.slice(0, 5)}. Нажми, чтобы обновить`;
+  } else if (problem) note = `${problem}. Нажми, чтобы обновить`;
+  return { lessons, holiday: day.holiday, note };
 }
 
-// ---------- Виджет ----------
+// ---------- Состояние дня ----------
 
-const minutes = (hhmm) => {
-  const [h, m] = hhmm.split(":").map(Number);
-  return h * 60 + m;
-};
-
-// Урок, который идёт сейчас, а если его нет, то ближайший следующий. -1: уроки кончились.
-function currentLesson(lessons, now) {
+// now: урок идёт, next: перемена или утро, done: уроки кончились.
+function dayState(lessons, now) {
   const t = now.getHours() * 60 + now.getMinutes();
-  return lessons.findIndex((l) => t < minutes(l.end));
+  const index = lessons.findIndex((l) => t < minutes(l.end));
+  if (index < 0) return { index: -1, kind: "done" };
+  return { index, kind: t >= minutes(lessons[index].start) ? "now" : "next" };
 }
 
-// Когда перерисовать виджет: на конце текущего урока, но не позже чем через час.
+// Просим iOS обновить виджет к ближайшему звонку. В учебное время не реже раза
+// в 15 минут, чтобы поймать новые оценки. Точное время всё равно выбирает iOS.
 function nextRefresh(lessons, now) {
-  const hour = new Date(now.getTime() + 60 * 60 * 1000);
-  const i = currentLesson(lessons, now);
-  if (i < 0) return hour;
-  const end = new Date(now);
-  end.setHours(0, minutes(lessons[i].end), 0, 0);
-  return end < hour ? end : hour;
+  const t = now.getHours() * 60 + now.getMinutes();
+  const bells = lessons.flatMap((l) => [minutes(l.start), minutes(l.end)]);
+  const school = bells.length && t >= bells[0] && t <= bells[bells.length - 1] + 180;
+  const bell = bells.find((b) => b > t);
+  const wait = Math.min(school ? 15 : 60, bell === undefined ? 60 : bell - t);
+  return new Date(now.getTime() + wait * 60 * 1000);
 }
 
 // Если всё не влезает, показываем окно, в котором есть текущий урок.
 function visibleLessons(lessons, current, rows) {
-  const from = Math.max(0, Math.min(current, lessons.length - rows));
-  return lessons.slice(from, from + rows).map((l, i) => ({ ...l, now: from + i === current }));
+  const at = current < 0 ? lessons.length : current - 1;
+  const from = Math.max(0, Math.min(at, lessons.length - rows));
+  return lessons.slice(from, from + rows).map((l, i) => ({ ...l, current: from + i === current }));
 }
 
-const formatPercent = (p) =>
-  p == null ? "–" : String(Math.round(p * 10) / 10).replace(".", ",") + "%";
+// ---------- Внешний вид ----------
 
-function buildWidget(diary, family, param, now) {
+const ICONS = [
+  [/алгебр|algebra/i, "x.squareroot"],
+  [/геометр|geometr/i, "triangle"],
+  [/матем|math/i, "function"],
+  [/физик|physics/i, "atom"],
+  [/хими|chem/i, "flask.fill"],
+  [/биол|естеств|жаратылыс|biolog/i, "leaf.fill"],
+  [/геогр|geogr/i, "globe.asia.australia.fill"],
+  [/информ|цифр|computer/i, "desktopcomputer"],
+  [/истор|тарих|histor/i, "building.columns.fill"],
+  [/прав|құқық|общество/i, "scalemass.fill"],
+  [/англ|ағылшын|english|иностр|шетел/i, "character.bubble.fill"],
+  [/литер|әдебиет/i, "books.vertical.fill"],
+  [/язык|тіл/i, "text.book.closed.fill"],
+  [/физ.*культ|дене|физра/i, "figure.run"],
+  [/музык|music/i, "music.note"],
+  [/худож|көркем|еңбек|технолог|труд/i, "paintbrush.fill"],
+  [/классн|сынып|тәрбие/i, "person.3.fill"],
+];
+const iconName = (subject) => (ICONS.find(([re]) => re.test(subject)) || [0, "book.fill"])[1];
+
+function buildWidget(diary, family, now) {
+  const pair = (light, dark) => Color.dynamic(new Color(light), new Color(dark));
+  const white = (alpha) => new Color("#ffffff", alpha);
   const c = {
-    bg: Color.dynamic(new Color("#ffffff"), new Color("#16181d")),
-    text: Color.dynamic(new Color("#15171c"), new Color("#f2f3f5")),
-    dim: Color.dynamic(new Color("#6b7280"), new Color("#9aa1ad")),
-    accent: Color.dynamic(new Color("#1d5fd6"), new Color("#7db0ff")),
-    marks: {
-      5: Color.dynamic(new Color("#14804a"), new Color("#5fd598")),
-      4: Color.dynamic(new Color("#1d5fd6"), new Color("#7db0ff")),
-      3: Color.dynamic(new Color("#a35a00"), new Color("#ffb95c")),
-      2: Color.dynamic(new Color("#c02626"), new Color("#ff8a8a")),
-    },
+    text: pair("#10262e", "#eef6f6"),
+    dim: pair("#5b727a", "#8fa7ad"),
+    accent: pair("#0b7285", "#63cfdc"),
+    row: pair("#d5ebec", "#17424c"),
+    // По доле от максимума: 85, 65, 40 процентов.
+    marks: [
+      { min: 0.85, light: ["#d3f0dc", "#0f6b3a"], dark: ["#174a33", "#7be3a8"] },
+      { min: 0.65, light: ["#d5e6fb", "#1a549c"], dark: ["#1b3f68", "#9cc8ff"] },
+      { min: 0.4, light: ["#fbe8c6", "#80510a"], dark: ["#573f14", "#ffcf7d"] },
+      { min: -1, light: ["#fbd9d6", "#a3281f"], dark: ["#5e2724", "#ffaaa3"] },
+    ],
   };
+  const gradient = (top, bottom) => {
+    const g = new LinearGradient();
+    g.colors = [top, bottom];
+    g.locations = [0, 1];
+    g.startPoint = new Point(0, 0);
+    g.endPoint = new Point(1, 1);
+    return g;
+  };
+  const hero = gradient(new Color("#12899a"), new Color("#0a4f6b"));
 
-  const label = (stack, text, font, color) => {
+  const label = (stack, text, font, color, lines = 1) => {
     const t = stack.addText(text);
     t.font = font;
     t.textColor = color;
-    t.lineLimit = 1;
+    t.lineLimit = lines;
+    t.minimumScaleFactor = 0.85;
     return t;
   };
-  const line = (col) => {
-    const row = col.addStack();
-    row.layoutHorizontally();
-    row.centerAlignContent();
-    row.spacing = 5;
-    return row;
-  };
-
-  // Ячейка постоянной ширины: длинное название предмета не должно сжимать цифры.
-  const cell = (row, width, text, font, color, right) => {
-    const box = row.addStack();
-    box.size = new Size(width, 0);
-    if (right) box.addSpacer();
-    label(box, text, font, color);
-    if (!right) box.addSpacer();
-  };
-
-  const rows = ROWS[family] || ROWS.medium;
-
-  const drawTitle = (col) => {
-    const title = now.toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "short" });
-    label(col, title, Font.semiboldSystemFont(12), c.dim);
-    col.addSpacer(6);
-  };
-
-  const drawLessons = (col, lessons) => {
-    if (!diary.lessons.length) {
-      label(col, diary.failed ? "Нет данных" : diary.holiday ? "Выходной" : "Уроков нет", Font.systemFont(13), c.text);
+  const box = (parent, vertical) => {
+    const s = parent.addStack();
+    if (vertical) s.layoutVertically();
+    else {
+      s.layoutHorizontally();
+      s.centerAlignContent();
     }
-    for (const l of lessons) {
-      const row = line(col);
-      cell(row, 36, l.start, Font.regularMonospacedSystemFont(11), l.now ? c.accent : c.dim);
-      label(row, l.name, l.now ? Font.semiboldSystemFont(13) : Font.systemFont(13), l.now ? c.accent : c.text);
-      row.addSpacer();
-      if (l.room && family !== "small") cell(row, 26, l.room, Font.systemFont(11), c.dim, true);
-      col.addSpacer(4);
-    }
+    return s;
+  };
+  // Постоянная ширина: длинное название предмета не должно сжимать время.
+  const cell = (row, width, text, font, color) => {
+    const s = box(row);
+    s.size = new Size(width, 0);
+    label(s, text, font, color);
+    s.addSpacer();
+  };
+  const icon = (parent, subject, size, color) => {
+    const symbol = SFSymbol.named(iconName(subject)) || SFSymbol.named("book.fill");
+    if (!symbol) return;
+    symbol.applyFont(Font.semiboldSystemFont(size));
+    const img = parent.addImage(symbol.image);
+    img.imageSize = new Size(size + 4, size + 4);
+    img.tintColor = color;
+  };
+  // onHero: на цветном фоне оценка всегда светлая, иначе в тёмной теме её не видно.
+  const chip = (row, mark, short, big, onHero) => {
+    const text = markText(mark, short);
+    const { light, dark } = c.marks.find((x) => mark.mark / (mark.max || 10) >= x.min);
+    const [bg, fg] = [0, 1].map((i) => pair(light[i], onHero ? light[i] : dark[i]));
+    const s = box(row);
+    s.size = new Size(Math.max(big ? 30 : 24, text.length * (big ? 9 : 7.5) + 10), big ? 26 : 19);
+    s.backgroundColor = bg;
+    s.cornerRadius = big ? 9 : 7;
+    s.addSpacer();
+    label(s, text, Font.boldRoundedSystemFont(big ? 16 : 12), fg);
+    s.addSpacer();
   };
 
-  const drawGrades = (col) => {
-    label(col, diary.quarter ? `${diary.quarter} четверть` : "Четверть", Font.semiboldSystemFont(12), c.dim);
-    col.addSpacer(6);
-    if (!diary.grades.length) label(col, "Оценок пока нет", Font.systemFont(13), c.text);
-    for (const g of diary.grades.slice(0, rows)) {
-      const row = line(col);
-      label(row, g.name, Font.systemFont(13), c.text);
-      row.addSpacer();
-      cell(row, 40, formatPercent(g.percent), Font.regularMonospacedSystemFont(11), c.dim, true);
-      cell(row, 10, g.mark == null ? "–" : String(g.mark), Font.boldSystemFont(14), c.marks[g.mark] || c.dim, true);
-      col.addSpacer(4);
-    }
-  };
+  const { lessons } = diary;
+  const state = dayState(lessons, now);
+  const today = lessons.flatMap((l) => l.marks);
+  const weekday = now.toLocaleDateString("ru-RU", { weekday: "long" });
+  const title = weekday[0].toUpperCase() + weekday.slice(1);
+  const date = now.toLocaleDateString("ru-RU", { day: "numeric", month: "long" });
 
   const w = new ListWidget();
-  w.backgroundColor = c.bg;
-  w.setPadding(12, 14, 10, 14);
-  w.url = "https://www.bilimclass.kz/";
-  w.refreshAfterDate = nextRefresh(diary.lessons, now);
+  w.url = refreshLink();
+  w.refreshAfterDate = nextRefresh(lessons, now);
+  w.backgroundGradient = gradient(pair("#fbfdfd", "#0c1d24"), pair("#e9f3f3", "#0a161c"));
 
-  drawTitle(w);
-  const body = w.addStack();
-  body.layoutHorizontally();
-  body.topAlignContent();
-  const column = () => {
-    const col = body.addStack();
-    col.layoutVertically();
-    return col;
-  };
-  // Без оценок средний виджет отдаёт вторую колонку под уроки, чтобы влез весь день.
-  const wide = family === "medium" && !diary.grades && diary.lessons.length > rows;
-  const lessons = visibleLessons(diary.lessons, currentLesson(diary.lessons, now), wide ? rows * 2 : rows);
-  if (family === "small" && diary.grades && /оцен|grade/i.test(param || "")) {
-    drawGrades(column());
-  } else if (wide) {
-    drawLessons(column(), lessons.slice(0, rows));
-    body.addSpacer(16);
-    drawLessons(column(), lessons.slice(rows));
-  } else {
-    drawLessons(column(), lessons);
-    if (diary.grades && family !== "small") {
-      body.addSpacer(16);
-      drawGrades(column());
+  // Крупно один урок: что идёт сейчас или будет следующим.
+  const drawHero = (col) => {
+    const lesson = lessons[state.index];
+    const top = box(col);
+    label(top, state.kind === "now" ? "Сейчас" : state.kind === "next" ? "Далее" : title,
+      Font.semiboldRoundedSystemFont(12), white(0.8));
+    top.addSpacer();
+    if (lesson) icon(top, lesson.name, 14, white(0.8));
+    col.addSpacer();
+    if (!lesson) {
+      const text = diary.failed ? "Нет данных" : lessons.length ? "Уроки кончились" : diary.holiday ? "Выходной" : "Уроков нет";
+      label(col, text, Font.boldRoundedSystemFont(family === "medium" && lessons.length ? 16 : 18), white(1), 2);
+      col.addSpacer(4);
+      const sub = diary.failed ? `${diary.failed}. Нажми сюда` : lessons.length ? `Оценок: ${today.length}` : date;
+      label(col, sub, Font.mediumRoundedSystemFont(12), white(0.8), 2);
+      return;
     }
+    label(col, lesson.name, Font.boldRoundedSystemFont(family === "medium" && lessons.length ? 16 : 18), white(1), 2);
+    col.addSpacer(3);
+    label(col, `${lesson.start} – ${lesson.end}`, Font.semiboldRoundedSystemFont(14), white(1));
+    if (lesson.room) label(col, `каб. ${lesson.room}`, Font.mediumRoundedSystemFont(12), white(0.8));
+    if (lesson.marks.length) {
+      col.addSpacer(5);
+      const row = box(col);
+      row.spacing = 4;
+      lesson.marks.slice(0, 2).forEach((m) => chip(row, m, true, true, true));
+      row.addSpacer();
+    }
+  };
+
+  // Одна строка: 08:00–08:45  Алгебра  9
+  const drawLine = (col, l) => {
+    const row = box(col);
+    row.setPadding(3, 6, 3, 5);
+    row.cornerRadius = 7;
+    row.spacing = 4;
+    if (l.current) row.backgroundColor = c.row;
+    cell(row, family === "large" ? 72 : 61, `${l.start}–${l.end}`, Font.mediumRoundedSystemFont(family === "large" ? 11 : 10), l.current ? c.accent : c.dim);
+    label(row, l.name, l.current ? Font.boldRoundedSystemFont(13) : Font.mediumRoundedSystemFont(13), c.text);
+    row.addSpacer();
+    // В среднем виджете оценки текущего урока уже показаны крупно слева.
+    if (family === "large" || !l.current) l.marks.slice(0, 2).forEach((m) => chip(row, m, family !== "large"));
+  };
+
+  // Две строки: начало над концом, предмет над кабинетом, справа оценки.
+  const drawCard = (col, l) => {
+    const row = box(col);
+    row.setPadding(4, 10, 4, 8);
+    row.cornerRadius = 12;
+    row.spacing = 8;
+    if (l.current) row.backgroundGradient = hero;
+    const main = l.current ? white(1) : c.text;
+    const dim = l.current ? white(0.8) : c.dim;
+    const time = box(row, true);
+    time.size = new Size(40, 0);
+    label(time, l.start, Font.boldRoundedSystemFont(13), main);
+    label(time, l.end, Font.mediumRoundedSystemFont(12), dim);
+    icon(row, l.name, 14, l.current ? white(1) : c.accent);
+    const name = box(row, true);
+    label(name, l.name, Font.semiboldRoundedSystemFont(14), main);
+    if (l.room) label(name, `каб. ${l.room}`, Font.mediumRoundedSystemFont(11), dim);
+    row.addSpacer();
+    l.marks.slice(0, 2).forEach((m) => chip(row, m, false, false, l.current));
+  };
+
+  if (family === "small" || !lessons.length) {
+    w.backgroundGradient = hero;
+    w.setPadding(14, 14, 14, 14);
+    drawHero(w);
+    if (diary.note && family !== "small") {
+      w.addSpacer(6);
+      label(w, diary.note, Font.mediumRoundedSystemFont(10), white(0.8));
+    }
+    return w;
   }
+
+  if (family === "medium") {
+    w.setPadding(10, 10, 10, 10);
+    const body = w.addStack();
+    body.layoutHorizontally();
+    body.spacing = 6;
+    const left = box(body, true);
+    left.size = new Size(114, 0);
+    left.setPadding(11, 11, 11, 9);
+    left.cornerRadius = 16;
+    left.backgroundGradient = hero;
+    drawHero(left);
+    const right = box(body, true);
+    right.addSpacer();
+    visibleLessons(lessons, state.index, diary.note ? 5 : 6).forEach((l) => drawLine(right, l));
+    right.addSpacer();
+    if (diary.note) {
+      const row = box(right);
+      row.setPadding(0, 6, 0, 0);
+      label(row, diary.note, Font.mediumRoundedSystemFont(9), c.dim);
+    }
+    return w;
+  }
+
+  w.setPadding(14, 8, 12, 8);
+  const head = box(w);
+  head.setPadding(0, 10, 0, 8);
+  label(head, title, Font.boldRoundedSystemFont(22), c.text);
+  head.addSpacer();
+  label(head, date, Font.semiboldRoundedSystemFont(14), c.accent);
+  w.addSpacer(6);
+  const cards = lessons.length <= 7;
+  visibleLessons(lessons, state.index, cards ? 7 : 11).forEach((l) => (cards ? drawCard : drawLine)(w, l));
   w.addSpacer();
-  if (diary.note) label(w, diary.note, Font.systemFont(9), c.dim).minimumScaleFactor = 0.7;
+  if (diary.note) {
+    const row = box(w);
+    row.setPadding(0, 10, 0, 8);
+    label(row, diary.note, Font.mediumRoundedSystemFont(10), c.dim);
+  }
   return w;
+}
+
+// Нажатие на виджет запускает этот скрипт и сразу обновляет данные.
+function refreshLink() {
+  const url = URLScheme.forRunningScript();
+  return `${url}${url.includes("?") ? "&" : "?"}action=refresh`;
 }
 
 // ---------- Вход ----------
 
-// Выполняется внутри страницы BilimClass. Ждёт, когда сайт сам запросит расписание,
-// и запоминает параметры и ключ этого запроса. Остальные запросы не трогает.
-function pageHook() {
+// Выполняется внутри страницы BilimClass. Ждёт, когда сайт сам запросит расписание и
+// оценки, и запоминает параметры и ключ этих двух запросов. known: что уже известно.
+function pageHook(known) {
   if (window.__bcw) return;
-  const store = (window.__bcw = { session: null });
+  const store = (window.__bcw = { schedule: null, marks: null, auth: null, page: null, renewal: null });
 
-  const check = (url, headers, status) => {
+  const show = (text, color) => {
+    const box = document.getElementById("bcw") || document.createElement("div");
+    box.id = "bcw";
+    box.textContent = text;
+    box.style.cssText = "position:fixed;left:16px;right:16px;bottom:40px;z-index:2147483647;padding:16px;" +
+      "border-radius:16px;color:#fff;font:600 17px -apple-system,sans-serif;text-align:center;pointer-events:none;background:" + color;
+    document.body.append(box);
+  };
+
+  const keys = (v) => (v && typeof v === "object" ? Object.keys(v).filter((k) => /^[a-z_]{2,30}$/i.test(k)) : []);
+  const parse = (text) => {
+    try {
+      return JSON.parse(text);
+    } catch (e) {
+      return null;
+    }
+  };
+
+  const check = (method, url, sent, body, status, text) => {
     try {
       const u = new URL(url, location.href);
-      if (status !== 200 || u.host !== "api.bilimclass.kz" || u.pathname !== "/api/v4/os/clientoffice/schedule") return;
-      store.session = { params: Object.fromEntries(u.searchParams), headers };
-      if (document.getElementById("bcw-done")) return;
-      const box = document.createElement("div");
-      box.id = "bcw-done";
-      box.textContent = "Готово! Нажми «Close» вверху экрана";
-      box.style.cssText = "position:fixed;left:16px;right:16px;bottom:40px;z-index:2147483647;padding:16px;" +
-        "border-radius:14px;background:#14804a;color:#fff;font:600 17px sans-serif;text-align:center";
-      document.body.append(box);
+      if (status !== 200 || !u.host.endsWith(".bilimclass.kz")) return;
+      // Как сайт продлевает вход: только адрес и названия полей, без значений.
+      if (/refresh/i.test(u.pathname)) {
+        store.renewal = {
+          method, host: u.host, path: u.pathname.replace(/[^/]*\d{3}[^/]*/g, "{id}"),
+          body: typeof body === "string" ? keys(parse(body)) : [], response: keys(parse(text())),
+        };
+      }
+      const kind = u.host + u.pathname === "api.bilimclass.kz/api/v4/os/clientoffice/schedule" ? "schedule"
+        : u.host + u.pathname === "journal-service.bilimclass.kz/diary/quarter" ? "marks" : null;
+      if (!kind) return;
+      const headers = {};
+      for (const k of Object.keys(sent)) headers[k.toLowerCase()] = sent[k];
+      store.auth = headers.authorization;
+      delete headers.authorization;
+      store[kind] = { params: Object.fromEntries(u.searchParams), headers };
+      if (kind === "schedule") store.page = location.href;
+
+      const student = store.schedule && store.schedule.params.studentSchoolUuid;
+      if (!store.schedule) show("Теперь открой «Расписание»", "#0b7285");
+      else if (store.marks || (known.marks && known.student === student)) show("Готово! Нажми «Close» вверху", "#14804a");
+      else show("Расписание есть. Теперь открой «Оценки»", "#0b7285");
     } catch (e) {
       // Не мешаем сайту.
     }
@@ -290,7 +506,8 @@ function pageHook() {
       const req = input instanceof Request ? input : null;
       const headers = {};
       new Headers((init && init.headers) || (req && req.headers) || {}).forEach((v, k) => (headers[k] = v));
-      check(req ? req.url : String(input), headers, res.status);
+      return res.clone().text().then((t) =>
+        check((init && init.method) || (req && req.method) || "GET", req ? req.url : String(input), headers, init && init.body, res.status, () => t));
     }).catch(() => {});
     return result;
   };
@@ -299,7 +516,7 @@ function pageHook() {
   const { open, send, setRequestHeader } = X;
   const info = new WeakMap();
   X.open = function (method, url) {
-    info.set(this, { url: String(url), headers: {} });
+    info.set(this, { method, url: String(url), headers: {} });
     return open.apply(this, arguments);
   };
   X.setRequestHeader = function (k, v) {
@@ -307,19 +524,25 @@ function pageHook() {
     if (i) i.headers[k] = String(v);
     return setRequestHeader.apply(this, arguments);
   };
-  X.send = function () {
+  X.send = function (body) {
     const i = info.get(this);
-    if (i) this.addEventListener("load", () => check(i.url, i.headers, this.status));
+    if (i) {
+      this.addEventListener("load", () => check(i.method, i.url, i.headers, body, this.status, () =>
+        this.responseType === "json" ? JSON.stringify(this.response) : this.responseText));
+    }
     return send.apply(this, arguments);
   };
 }
 
-const PAGE_TICK = `(${pageHook.toString()})();
-JSON.stringify(window.__bcw.session);`;
+const sleep = (ms) => new Promise((ok) => Timer.schedule(ms, false, ok));
 
-// Открывает сайт и возвращает данные входа или null.
-async function openSite() {
-  let session = null;
+// Открывает сайт и собирает данные входа. show=false: тихо, без окна, до 12 секунд.
+// Срабатывает, если сайт сам помнит вход.
+async function openSite(old, show) {
+  const student = old && old.schedule.params.studentSchoolUuid;
+  const known = { marks: Boolean(old && old.marks), student };
+  const code = `(${pageHook.toString()})(${JSON.stringify(known)}); JSON.stringify(window.__bcw);`;
+  const seen = {};
   const web = new WebView();
   let startedAt = 0;
   const tick = async () => {
@@ -327,19 +550,31 @@ async function openSite() {
     if (Date.now() - startedAt < 3000) return;
     startedAt = Date.now();
     try {
-      session = JSON.parse(await web.evaluateJavaScript(PAGE_TICK)) || session;
+      const got = JSON.parse(await web.evaluateJavaScript(code));
+      for (const k of Object.keys(got)) if (got[k]) seen[k] = got[k];
     } catch (e) {
       // Страница ещё не загрузилась, попробуем в следующий раз.
     }
     startedAt = 0;
   };
-  web.loadURL(SITE).catch(() => {});
+  web.loadURL((!show && old && old.page) || SITE).catch(() => {});
   const timer = Timer.schedule(400, true, tick);
-  await web.present(true);
+  if (show) await web.present(true);
+  else for (let i = 0; i < 24 && !seen.schedule; i++) await sleep(500);
   timer.invalidate();
   startedAt = 0;
-  await Promise.race([tick(), new Promise((ok) => Timer.schedule(3000, false, ok))]);
-  return session;
+  await Promise.race([tick(), sleep(3000)]);
+
+  const same = old && (!seen.schedule || seen.schedule.params.studentSchoolUuid === student);
+  const session = {
+    auth: seen.auth,
+    schedule: seen.schedule || (same ? old.schedule : null),
+    marks: seen.marks || (same ? old.marks : null),
+    page: seen.page || (same ? old.page : null),
+  };
+  // Другой ученик: чужие сохранённые уроки и оценки не показываем.
+  if (session.auth && session.schedule && old && !same) forget([CACHE_KEY]);
+  return { session: session.auth && session.schedule ? session : null, renewal: seen.renewal };
 }
 
 async function message(title, text, buttons, cancel) {
@@ -351,43 +586,84 @@ async function message(title, text, buttons, cancel) {
   return a.presentAlert();
 }
 
-async function signInFlow(now) {
-  const go = await message(
-    "Вход в BilimClass",
-    "1. Войди в BilimClass.\n2. Открой расписание.\n3. Когда появится зелёная надпись «Готово», нажми «Close» вверху.",
-    ["Начать"], "Отмена"
-  );
-  if (go !== 0) return;
-  const session = await openSite();
-  if (!session) {
-    await message("Расписание не поймано", "Зайди ещё раз и после входа открой страницу расписания.", ["Понятно"]);
-    return;
+async function refreshFlow(now) {
+  forget(OLD_KEYS);
+  let old = readSaved(SESSION_KEY);
+  let problem = await update(now, WEEKS_AHEAD);
+  let renewal = null;
+
+  // Вход кончился: сначала пробуем продлить его без окна.
+  if (problem === "Вход устарел" && old.page) {
+    const quiet = await openSite(old, false);
+    renewal = quiet.renewal;
+    if (quiet.session) {
+      save(SESSION_KEY, quiet.session);
+      problem = await update(now, WEEKS_AHEAD);
+    }
   }
-  save(SESSION_KEY, session);
-  const problem = await updateDays(now, WEEKS_AHEAD);
-  const { days } = readSaved(CACHE_KEY);
-  const last = Object.keys(days).filter((d) => days[d].lessons.length)
-    .sort((a, b) => a.split(".").reverse().join().localeCompare(b.split(".").reverse().join())).pop();
-  await message(
-    problem ? "Скачалось не всё" : "Готово",
-    [problem, last ? `Уроки сохранены до ${last}.` : "Уроков в ближайшие недели на сайте нет."].filter(Boolean).join("\n"),
-    ["Понятно"]
-  );
+
+  if (problem === "Нужен вход" || problem === "Вход устарел") {
+    const go = await message(
+      "Вход в BilimClass",
+      "1. Войди в BilimClass.\n2. Открой «Расписание».\n3. Открой «Оценки», если попросит надпись внизу.\n4. Когда надпись станет зелёной, нажми «Close» вверху.",
+      ["Начать"], "Отмена"
+    );
+    if (go !== 0) return;
+    const opened = await openSite(old, true);
+    renewal = opened.renewal || renewal;
+    if (!opened.session) {
+      await message("Расписание не поймано", "Зайди ещё раз и после входа открой страницу расписания.", ["Понятно"]);
+      return;
+    }
+    save(SESSION_KEY, opened.session);
+    problem = await update(now, WEEKS_AHEAD);
+  }
+
+  const session = readSaved(SESSION_KEY);
+  const { days, marks } = readSaved(CACHE_KEY) || { days: {}, marks: {} };
+  const monday = addDays(now, -((now.getDay() + 6) % 7));
+  let lessons = 0;
+  let found = 0;
+  for (let i = 0; i < 7; i++) {
+    for (const l of (days[ruDate(addDays(monday, i))] || { lessons: [] }).lessons) {
+      lessons++;
+      found += marksOf(l, marks).length;
+    }
+  }
+  const lines = [`Уроков на этой неделе: ${lessons}.`];
+  lines.push(session && session.marks ? `Оценок за эти уроки: ${found}.` : "Оценки не подключены: выйди, войди снова и открой «Оценки».");
+  if (problem) lines.unshift(`${problem}.`);
+  const buttons = renewal ? ["Понятно", "Отправить данные о продлении"] : ["Понятно"];
+  if (renewal) lines.push("Нашлось, как сайт продлевает вход. Отправь это разработчику виджета: там только адрес и названия полей.");
+  const pick = await message(problem ? "Обновилось не всё" : "Готово", lines.join("\n"), buttons);
+  if (pick === 1) await ShareSheet.present([JSON.stringify(renewal, null, 1)]);
+}
+
+async function signOut() {
+  forget([SESSION_KEY, CACHE_KEY, ...OLD_KEYS]);
+  // Сайт внутри Scriptable тоже помнит вход.
+  const web = new WebView();
+  try {
+    await Promise.race([web.loadURL(SITE), sleep(10000)]);
+    await Promise.race([web.evaluateJavaScript("localStorage.clear(); sessionStorage.clear(); 1"), sleep(3000)]);
+  } catch (e) {
+    // Нет связи: данные скрипта всё равно уже удалены.
+  }
+  await message("Готово", "Ключ входа, расписание и оценки удалены из скрипта.", ["Понятно"]);
 }
 
 // ---------- Запуск ----------
 
 const now = new Date();
 if (config.runsInWidget) {
-  Script.setWidget(buildWidget(await loadDiary(now), config.widgetFamily, args.widgetParameter, now));
+  Script.setWidget(buildWidget(await loadDiary(now), config.widgetFamily, now));
+} else if (args.queryParameters.action === "refresh") {
+  await refreshFlow(now);
 } else {
   const pick = await message("BilimClass", "", ["Войти и обновить", "Показать средний виджет", "Показать большой виджет", "Выйти"], "Закрыть");
-  if (pick === 0) await signInFlow(now);
-  if (pick === 1) await buildWidget(await loadDiary(now), "medium", null, now).presentMedium();
-  if (pick === 2) await buildWidget(await loadDiary(now), "large", null, now).presentLarge();
-  if (pick === 3) {
-    for (const key of [SESSION_KEY, CACHE_KEY, "bilimclass.cache"]) if (Keychain.contains(key)) Keychain.remove(key);
-    await message("Готово", "Ключ входа и расписание удалены с телефона.", ["Понятно"]);
-  }
+  if (pick === 0) await refreshFlow(now);
+  if (pick === 1) await buildWidget(await loadDiary(now), "medium", now).presentMedium();
+  if (pick === 2) await buildWidget(await loadDiary(now), "large", now).presentLarge();
+  if (pick === 3) await signOut();
 }
 Script.complete();
