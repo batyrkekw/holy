@@ -1,7 +1,7 @@
 {
   "level": 3,
   "use": "personal",
-  "core": "A player for Yandex Music: start My Wave, liked tracks, my playlists, chart, new releases; switch between them; all 5 whole in large; title THE LAST MELODY",
+  "core": "A player for Yandex Music: switch the music and start it: My Wave, 7 waves by mood and activity, liked tracks, my playlists; all 8 waves whole in large; title THE LAST MELODY",
   "asked": "dark fantasy, PS1 low-poly and pixel art, King's Field and gothic RPG menus, muted gold on almost black #090909, blood red #741E26, pale ivory #C9C0A8, a music artifact from a lost 1998 RPG; no neon, no modern Spotify look, no emoji",
   "ownLook": true,
   "theme": true,
@@ -16,10 +16,10 @@
   ],
   "ideas": [
     {
-      "name": "Pixel window",
-      "body": "a pixel-art scene for each collection, running to the edge, over an almost black menu",
+      "name": "PS1 scene",
+      "body": "a full-size low-poly PS1 render for each kind of music, fading into near black",
       "holds": "the scene is the chosen collection; the name in gold and ivory under it",
-      "detail": "no frame, no ornament, no fake player",
+      "detail": "no frame, no fake player",
       "own": true,
       "ground": "#090909 #171717 #A58B58 #C9C0A8 #741E26, dark twin the same",
       "type": "default",

@@ -83,16 +83,16 @@ const art = {}; let total = 0;
 for (const key of Object.keys(LOOK)) {
   const a = (art[key] = grade(key)), o = LOOK[key];
   // Маленький: 122x122, предмет сверху, низ уходит в темноту под надпись.
-  const s = canvas(122, 122); put(s, a, 0, 0, 122, 122, (o.near || o.fx) - 61, o.fy - 50, 1, (i, j) => 1 - step(62, 92, j)); total += save(key + '-small', s);
+  const s = canvas(122, 122); put(s, a, 0, 0, 122, 122, (o.near || o.fx) - 61, o.fy - 38, 1, (i, j) => 1 - step(48, 74, j)); total += save(key + '-small', s);
   // Средний: предмет справа, слева темно под текст.
-  const m = canvas(256, 122); put(m, a, 0, 0, 256, 122, o.fx - 186, Math.max(0, Math.min(22, o.fy - 66)), 1, (i) => step(58, 142, i)); total += save(key + '-medium', m);
+  const m = canvas(256, 122); put(m, a, 0, 0, 256, 122, o.fx - 186, Math.max(0, Math.min(22, o.fy - 66)), 1, (i) => step(74, 150, i)); total += save(key + '-medium', m);
   // Большой: тот же кадр выше, логотип сверху, низ растворяется в меню.
-  const l = canvas(256, 150); put(l, a, 0, 0, 256, 150, o.fx - 178, -6, 1, (i, j) => step(40, 138, i) * (1 - step(124, 149, j)) * (0.35 + 0.65 * step(18, 44, j))); logo(l, 15, 13); total += save(key + '-large', l);
+  const l = canvas(256, 150); put(l, a, 0, 0, 256, 150, o.fx - 178, -6, 1, (i, j) => step(66, 146, i) * (1 - step(124, 149, j)) * (0.35 + 0.65 * step(18, 44, j))); logo(l, 15, 13); total += save(key + '-large', l);
 }
 // Меню волн: 4x2 для большого, 2x4 для самого большого и iPad. Подпись стоит внизу плитки.
 const menu = (name, cols, w, h, gap, k, dy) => {
   const rows = GRID.length / cols, g = canvas(cols * w + (cols - 1) * gap, rows * h + (rows - 1) * gap);
-  GRID.forEach((key, q) => { const o = LOOK[key]; put(g, art[key], (q % cols) * (w + gap), Math.floor(q / cols) * (h + gap), w, h, (cols === 2 ? o.fx : o.near || o.fx) - (w * k) / 2 + (cols === 2 ? -22 * k : 0), o.fy - (h * k) * dy, k, cols === 2 ? (i) => 0.12 + 0.88 * step(20, 74, i) : (i, j) => 1 - 0.9 * step(h * 0.5, h * 0.86, j)); });
+  GRID.forEach((key, q) => { const o = LOOK[key]; put(g, art[key], (q % cols) * (w + gap), Math.floor(q / cols) * (h + gap), w, h, (cols === 2 ? o.fx : o.near || o.fx) - (w * k) / 2 + (cols === 2 ? -32 * k : 0), o.fy - (h * k) * dy, k, cols === 2 ? (i) => step(34, 84, i) : (i, j) => 1 - 0.9 * step(h * 0.5, h * 0.86, j)); });
   total += save(name, g);
 };
 menu('menu-4', 4, 54, 51, 6, 2, 0.42);

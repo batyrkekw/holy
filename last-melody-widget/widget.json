@@ -1,20 +1,22 @@
 {
- "skill": "e73a1e9e.5f46048d",
- "harness": "1.1",
- "name": "The Last Melody",
- "prompt": "THE LAST MELODY: a player for Yandex Music in the look of a lost PS1 dark fantasy RPG (King's Field, gothic, pixel art, low-poly; almost black, blood red, muted gold, ivory): start My Wave (Моя волна), open my liked tracks and my playlists, also the chart and new releases. Yandex Music itself plays the sound. No fake play, pause or progress, no current track.",
- "look": {
-  "level": 3,
-  "style": "Pixel window",
-  "idea": "Which music to start now",
-  "hero": "The pixel scene of the chosen source with its name and Start",
-  "archetype": "picture",
-  "palette": "almost black, muted gold, pale ivory, blood red",
-  "type": "serif, names bold, 1 pixel blackletter logo"
- },
- "hosts": [],
- "location": false,
- "settings": [],
- "connector": null,
- "updates": []
+  "skill": "e73a1e9e.5f46048d",
+  "harness": "1.1",
+  "name": "The Last Melody",
+  "prompt": "THE LAST MELODY: a player for Yandex Music in the look of a lost PS1 dark fantasy RPG (King's Field, low-poly, gothic, very dark, beautiful): switch between music and start it from the widget: My Wave (Моя волна), waves by mood and activity, my liked tracks and my playlists. Yandex Music itself plays the sound. No fake pause or progress, no current track.",
+  "look": {
+    "level": 3,
+    "style": "PS1 scene",
+    "idea": "Which music to start now",
+    "hero": "The PS1 scene of the chosen music with its name and Start",
+    "archetype": "picture",
+    "palette": "near black, blood red, muted gold, ivory; each scene its own light",
+    "type": "serif, names bold, pixel blackletter logo in the picture"
+  },
+  "hosts": [
+    "raw.githubusercontent.com"
+  ],
+  "location": false,
+  "settings": [],
+  "connector": null,
+  "updates": []
 }
