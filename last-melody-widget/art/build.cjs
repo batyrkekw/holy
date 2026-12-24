@@ -8,8 +8,10 @@ Scene3D.prototype.toSurface = function () { return { w: this.w, h: this.h, fb: t
 const OUT = path.join(__dirname, '..', 'img'), UP = 4, BG = [6, 6, 6];
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v), step = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 
+// Главная картинка: фото рыцаря (knight.png, 208x370), прислал владелец виджета.
 // gain: яркость, gamma: глубина теней, sat: насыщенность, tint: оттенок теней. fx, fy: где главный предмет сцены.
 const LOOK = {
+  knight: { gain: 1.12, gamma: 1.2, sat: 1.12, tint: [3, 3, 8], fx: 158, fy: 192, near: 106 },
   melody: { gain: 1.12, gamma: 1.22, sat: 1.0, tint: [4, 5, 9], fx: 128, fy: 84 },
   melancholy: { gain: 1.1, gamma: 1.3, sat: 0.9, tint: [2, 5, 9], fx: 124, fy: 86 },
   bonfire: { gain: 1.2, gamma: 1.2, sat: 1.05, tint: [3, 6, 10], fx: 112, fy: 88 },
@@ -21,10 +23,41 @@ const LOOK = {
   relic: { gain: 1.15, gamma: 1.2, sat: 0.95, tint: [3, 4, 7], fx: 128, fy: 72 },
   archive: { gain: 1.08, gamma: 1.22, sat: 0.95, tint: [4, 3, 6], fx: 128, fy: 84 },
 };
-const GRID = ['melody', 'melancholy', 'bonfire', 'boss', 'exploration', 'kingdom', 'dungeon', 'abyss'];
+const GRID = ['knight', 'melancholy', 'bonfire', 'boss', 'exploration', 'kingdom', 'dungeon', 'abyss'];
 
-const grade = (key) => {
-  const s = SCENES[key].draw(), o = LOOK[key], n = s.w * s.h, c = new Float32Array(n * 3);
+// PNG 8 бит без чересстрочности, как его пишет canvas.
+const readPng = (file) => {
+  const b = fs.readFileSync(file), w = b.readUInt32BE(16), h = b.readUInt32BE(20), ch = b[25] === 6 ? 4 : 3, parts = [];
+  for (let p = 8; p < b.length;) { const n = b.readUInt32BE(p); if (b.toString('latin1', p + 4, p + 8) === 'IDAT') parts.push(b.subarray(p + 8, p + 8 + n)); p += n + 12; }
+  const raw = zlib.inflateSync(Buffer.concat(parts)), row = w * ch, px = Buffer.alloc(row * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < row; x++) {
+    const f = raw[y * (row + 1)], a = x >= ch ? px[y * row + x - ch] : 0, u = y ? px[(y - 1) * row + x] : 0, d = y && x >= ch ? px[(y - 1) * row + x - ch] : 0;
+    const q = a + u - d, A = Math.abs(q - a), U = Math.abs(q - u), D = Math.abs(q - d), add = [0, a, u, (a + u) >> 1, A <= U && A <= D ? a : U <= D ? u : d][f];
+    px[y * row + x] = raw[y * (row + 1) + 1 + x] + add;
+  }
+  return { w, h, get: (x, y, k) => px[(Math.min(h - 1, Math.max(0, y)) * w + Math.min(w - 1, Math.max(0, x))) * ch + k] };
+};
+// Фото в грани: фильтр Кувахары сводит мелочь к плоским пятнам, часть исходника остаётся ради деталей шлема.
+const photo = (cut) => {
+  const im = readPng(path.join(__dirname, 'knight.png')), R = 2, flat = new Float32Array(im.w * im.h * 3);
+  for (let y = 0; y < im.h; y++) for (let x = 0; x < im.w; x++) {
+    let best = Infinity, col = [0, 0, 0];
+    for (const [a, b] of [[-R, -R], [0, -R], [-R, 0], [0, 0]]) {
+      const m = [0, 0, 0]; let l = 0, l2 = 0; const n = (R + 1) ** 2;
+      for (let j = 0; j <= R; j++) for (let i = 0; i <= R; i++) { const c = [0, 1, 2].map((k) => im.get(x + a + i, y + b + j, k)), L = c[0] * 0.3 + c[1] * 0.59 + c[2] * 0.11; l += L; l2 += L * L; for (let k = 0; k < 3; k++) m[k] += c[k]; }
+      const v = l2 / n - (l / n) ** 2; if (v < best) { best = v; col = m.map((q) => q / n); }
+    }
+    for (let k = 0; k < 3; k++) flat[(y * im.w + x) * 3 + k] = col[k] * 0.6 + im.get(x, y, k) * 0.4;
+  }
+  if (!cut) return { w: im.w, h: im.h, fb: flat };
+  // Убирает тёмный лес посередине, чтобы закат и рыцарь вошли в один низкий кадр.
+  const [from, to, drop] = cut, h = im.h - drop, fb = new Float32Array(im.w * h * 3);
+  for (let y = 0; y < h; y++) { const m = step(from, to, y); for (let i = 0; i < im.w * 3; i++) fb[y * im.w * 3 + i] = flat[y * im.w * 3 + i] * (1 - m) + flat[(y + drop) * im.w * 3 + i] * m; }
+  return { w: im.w, h, fb };
+};
+
+const grade = (key, cut) => {
+  const s = key === 'knight' ? photo(cut) : SCENES[key].draw(), o = LOOK[key], n = s.w * s.h, c = new Float32Array(n * 3);
   for (let i = 0; i < n; i++) {
     const p = [0, 1, 2].map((k) => clamp01(s.fb[i * 3 + k] / 255)), l = p[0] * 0.3 + p[1] * 0.59 + p[2] * 0.11;
     const m = l > 0 ? (Math.pow(l, o.gamma) / l) * o.gain : 0;
@@ -40,7 +73,7 @@ const grade = (key) => {
     }
     hot = out;
   }
-  for (let i = 0; i < c.length; i++) c[i] += hot[i] * 0.4;
+  for (let i = 0; i < c.length; i++) c[i] += hot[i] * (key === 'knight' ? 0.12 : 0.4);
   return { w: s.w, h: s.h, c, get(x, y, k) { x = Math.round(x); y = Math.round(y); return x < 0 || y < 0 || x >= s.w || y >= s.h ? 0 : c[(y * s.w + x) * 3 + k]; } };
 };
 
@@ -82,12 +115,13 @@ fs.mkdirSync(OUT, { recursive: true });
 const art = {}; let total = 0;
 for (const key of Object.keys(LOOK)) {
   const a = (art[key] = grade(key)), o = LOOK[key];
-  // Маленький: 122x122, предмет сверху, низ уходит в темноту под надпись.
-  const s = canvas(122, 122); put(s, a, 0, 0, 122, 122, (o.near || o.fx) - 61, o.fy - 38, 1, (i, j) => 1 - step(48, 74, j)); total += save(key + '-small', s);
-  // Средний: предмет справа, слева темно под текст.
-  const m = canvas(256, 122); put(m, a, 0, 0, 256, 122, o.fx - 186, Math.max(0, Math.min(22, o.fy - 66)), 1, (i) => step(74, 150, i)); total += save(key + '-medium', m);
-  // Большой: тот же кадр выше, логотип сверху, низ растворяется в меню.
-  const l = canvas(256, 150); put(l, a, 0, 0, 256, 150, o.fx - 178, -6, 1, (i, j) => step(66, 146, i) * (1 - step(124, 149, j)) * (0.35 + 0.65 * step(18, 44, j))); logo(l, 15, 13); total += save(key + '-large', l);
+  const me = key === 'knight', side = (a, b, i) => step(me ? a + 26 : a, me ? b + 4 : b, i);
+  // Маленький: 122x122, предмет сверху, низ темнеет под надпись.
+  const s = canvas(122, 122); put(s, a, 0, 0, 122, 122, me ? 44 : (o.near || o.fx) - 61, me ? 142 : o.fy - 38, 1, (i, j) => 1 - (me ? 0.93 : 0.9) * step(me ? 30 : 40, me ? 56 : 72, j)); total += save(key + '-small', s);
+  // Средний: предмет справа, слева темно под название, внизу под ползунок и кнопки.
+  const m = canvas(256, 122); put(m, me ? grade(key, [12, 26, 126]) : a, 0, 0, 256, 122, me ? -88 : o.fx - 186, me ? 0 : Math.max(0, Math.min(34, o.fy - 50)), 1, (i, j) => side(62, 146, i) * (1 - 0.82 * step(54, 82, j))); total += save(key + '-medium', m);
+  // Большой: логотип сверху, низ растворяется в меню.
+  const l = canvas(256, 150); put(l, me ? grade(key, [24, 40, 100]) : a, 0, 0, 256, 150, me ? -88 : o.fx - 178, me ? 0 : 6, 1, (i, j) => side(56, 146, i) * (1 - 0.78 * step(80, 118, j)) * (1 - step(128, 149, j)) * (me ? 0.75 + 0.25 * step(12, 40, j) : 0.35 + 0.65 * step(18, 44, j))); logo(l, 15, 13); total += save(key + '-large', l);
 }
 // Меню волн: 4x2 для большого, 2x4 для самого большого и iPad. Подпись стоит внизу плитки.
 const menu = (name, cols, w, h, gap, k, dy) => {
