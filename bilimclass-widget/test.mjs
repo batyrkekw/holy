@@ -5,7 +5,7 @@ import test from "node:test";
 const source = readFileSync(new URL("./BilimClass.js", import.meta.url), "utf8");
 // Берём только функции, без блока запуска, которому нужен Scriptable.
 const library = source.slice(0, source.indexOf("// ---------- Запуск"));
-const names = "dayState, nextRefresh, visibleLessons, parseWeek, parseMarks, marksOf, markText, pickDay, scheduleUrl, marksUrls, describeFailure, iconName";
+const names = "dayState, nextRefresh, visibleLessons, parseWeek, parseMarks, lessonsWithMarks, markText, pickDay, scheduleUrl, marksUrls, describeFailure, iconName";
 const lib = new Function(`${library}; return { ${names} };`)();
 
 const at = (h, m) => new Date(2026, 0, 12, h, m);
@@ -52,18 +52,33 @@ test("расписание: нужный день, подгруппы, скры�
   assert.deepEqual(week["18.01.2026"], { lessons: [], holiday: false });
 });
 
-test("оценки попадают к своему уроку, пустые пропускаются", () => {
+test("оценки: разбор, пустые пропускаются, подписи", () => {
   const none = { mark: null, markMax: null };
   const marks = lib.parseMarks({ data: {
-    a2: { scheduleUuid: "a2", formattedScore: { mark: 9, markMax: 10 }, sor: { mark: 0, markMax: 20 }, soch: none, po: none },
+    a2: { scheduleUuid: "a2", formattedScore: { mark: 9, markMax: 10, subjectId: 7, date: "2026-01-12T08:00:00" }, sor: { mark: 0, markMax: 20 }, soch: none, po: none },
     f: { scheduleUuid: "f", formattedScore: none, sor: none, soch: none, po: null },
   } });
-  assert.deepEqual(Object.keys(marks), ["a2"]);
-  assert.deepEqual(lib.marksOf({ ids: ["a1", "a2"] }, marks).map((m) => lib.markText(m)), ["9", "СОР 0/20"]);
-  assert.deepEqual(lib.marksOf({ ids: ["f"] }, marks), []);
-  assert.deepEqual(lib.parseMarks({ data: [] }), {});
+  assert.equal(marks.length, 1);
+  assert.deepEqual([marks[0].id, marks[0].date, marks[0].subjectId], ["a2", "12.01.2026", 7]);
+  assert.deepEqual(marks[0].marks.map((m) => lib.markText(m)), ["9", "СОР 0/20"]);
+  assert.deepEqual(lib.parseMarks({ data: [] }), []);
   assert.equal(lib.markText({ label: "СОЧ", mark: 25, max: 30 }, true), "25/30");
   assert.equal(lib.markText({ label: "", mark: 4, max: 5 }), "4/5");
+});
+
+test("оценки: сначала по коду урока, потом по дате и предмету", () => {
+  const lesson = (subjectId, ...ids) => ({ subjectId, ids });
+  const days = {
+    "12.01.2026": { lessons: [lesson(1, "a1", "a2"), lesson(2, "g1"), lesson(2, "g2"), lesson(3, "h")] },
+    "13.01.2026": { lessons: [lesson(1, "b")] },
+  };
+  const mark = (id, date, subjectId, value) => ({ id, date, subjectId, marks: [{ label: "", mark: value, max: 10 }] });
+  const show = (date, marks) => lib.lessonsWithMarks(days, date, marks).map((l) => l.marks.map((m) => m.mark));
+  assert.deepEqual(show("12.01.2026", [mark("a2", "12.01.2026", 1, 9), mark("g2", "15.01.2026", 2, 8)]), [[9], [], [8], []]);
+  // Чужие коды: два урока подряд заполняются по порядку, другая дата не попадает.
+  assert.deepEqual(show("12.01.2026", [mark("x", "12.01.2026", 2, 5), mark("y", "12.01.2026", 2, 6), mark("z", "13.01.2026", 3, 7)]), [[], [5], [6], []]);
+  // Урок другого дня, оценённый сегодня, не переезжает на сегодня.
+  assert.deepEqual(show("12.01.2026", [mark("b", "12.01.2026", 1, 4)]), [[], [], [], []]);
 });
 
 test("запросы: меняются только даты, остальное как у сайта", () => {

@@ -12,8 +12,8 @@ const SITE = "https://www.bilimclass.kz/login";
 const SCHEDULE_URL = "https://api.bilimclass.kz/api/v4/os/clientoffice/schedule";
 const MARKS_URL = "https://journal-service.bilimclass.kz/diary/quarter";
 const SESSION_KEY = "bilimclass.signin";
-const CACHE_KEY = "bilimclass.days";
-const OLD_KEYS = ["bilimclass.session", "bilimclass.cache", "bilimclass.login"];
+const CACHE_KEY = "bilimclass.data";
+const OLD_KEYS = ["bilimclass.session", "bilimclass.cache", "bilimclass.login", "bilimclass.days"];
 const WEEKS_AHEAD = 4;
 
 // ---------- Хранение и даты ----------
@@ -42,6 +42,7 @@ function parseLessons(day) {
       end: l.time.timeEnd,
       name: (l.subject && l.subject.label) || "Урок",
       room: String((l.cabinet && (l.cabinet.number || l.cabinet.name)) || ""),
+      subjectId: l.subject ? l.subject.subjectId : null,
       ids: [l.scheduleUuid],
     };
     // Один урок может прийти дважды, по разу на подгруппу. Оценка может быть у любой.
@@ -64,19 +65,40 @@ function parseWeek(json, date) {
   return week;
 }
 
-// Оценки: { код урока: [{ label, mark, max }, …] }.
+// Оценки: [{ id: код урока, date: "24.12.2026", subjectId, marks: [{ label, mark, max }] }].
 function parseMarks(json) {
-  const out = {};
+  const out = [];
   for (const [key, v] of Object.entries(json.data || {})) {
-    const marks = [["formattedScore", ""], ["sor", "СОР"], ["soch", "СОЧ"], ["po", "ПО"]]
-      .filter(([field]) => v[field] && v[field].mark != null)
-      .map(([field, label]) => ({ label, mark: v[field].mark, max: v[field].markMax }));
-    if (marks.length) out[v.scheduleUuid || key] = marks;
+    const given = [["formattedScore", ""], ["sor", "СОР"], ["soch", "СОЧ"], ["po", "ПО"]]
+      .filter(([field]) => v[field] && v[field].mark != null);
+    if (!given.length) continue;
+    const first = v[given[0][0]];
+    out.push({
+      id: v.scheduleUuid || key,
+      date: first.date ? ruDate(new Date(first.date)) : null,
+      subjectId: first.subjectId,
+      marks: given.map(([field, label]) => ({ label, mark: v[field].mark, max: v[field].markMax })),
+    });
   }
   return out;
 }
 
-const marksOf = (lesson, marks) => (lesson.ids || []).flatMap((id) => (marks || {})[id] || []);
+// Ставит оценки к урокам дня: сначала по коду урока. Если код не нашёлся ни в одном
+// сохранённом дне, то по дате и предмету (два урока подряд заполняются по порядку).
+function lessonsWithMarks(days, date, marks) {
+  const lessons = days[date].lessons.map((l) => ({
+    ...l,
+    marks: marks.filter((m) => (l.ids || []).includes(m.id)).flatMap((m) => m.marks),
+  }));
+  const known = new Set(Object.values(days).flatMap((d) => d.lessons.flatMap((l) => l.ids || [])));
+  for (const m of marks) {
+    if (known.has(m.id) || m.date !== date || m.subjectId == null) continue;
+    const same = lessons.filter((l) => l.subjectId === m.subjectId);
+    const target = same.find((l) => !l.marks.length) || same[same.length - 1];
+    if (target) target.marks.push(...m.marks);
+  }
+  return lessons;
+}
 
 // Обычная оценка из 10 пишется одним числом, остальные вместе с максимумом.
 function markText(m, short) {
@@ -158,7 +180,7 @@ async function update(now, weeks) {
   const session = readSaved(SESSION_KEY);
   if (!session) return { problem: "Нужен вход" };
   if (session.expired) return { problem: "Вход устарел" };
-  const saved = { marks: {}, ...(readSaved(CACHE_KEY) || { days: {} }) };
+  const saved = readSaved(CACHE_KEY) || { days: {}, marks: [] };
   let problem = null;
   let details = null;
   const fail = (e, what) => {
@@ -183,7 +205,7 @@ async function update(now, weeks) {
     const urls = marksUrls(session.marks, now);
     for (let i = 0; i < urls.length; i++) {
       try {
-        Object.assign(saved.marks, parseMarks(await getJson(urls[i], session.marks, session.auth)));
+        saved.marks = parseMarks(await getJson(urls[i], session.marks, session.auth));
         saved.updated = { date: ruDate(now), time: clock(now) };
         break;
       } catch (e) {
@@ -195,16 +217,13 @@ async function update(now, weeks) {
     }
   }
 
-  // Старше 4 недель не храним. Оценки держим только для сохранённых уроков.
+  // Дни старше 4 недель не храним.
   const days = {};
-  const marks = {};
   for (let i = -28; i <= 7 * WEEKS_AHEAD + 7; i++) {
     const key = ruDate(addDays(now, i));
-    if (!saved.days[key]) continue;
-    days[key] = saved.days[key];
-    for (const l of days[key].lessons) for (const id of l.ids || []) if (saved.marks[id]) marks[id] = saved.marks[id];
+    if (saved.days[key]) days[key] = saved.days[key];
   }
-  save(CACHE_KEY, { updated: saved.updated, days, marks });
+  save(CACHE_KEY, { ...saved, days });
   return { problem, details };
 }
 
@@ -225,13 +244,16 @@ async function loadDiary(now) {
   const saved = readSaved(CACHE_KEY);
   const day = saved && pickDay(saved.days, now);
   if (!day) return { lessons: [], failed: problem || "Нет данных" };
-  const lessons = day.lessons.map((l) => ({ ...l, marks: day.from ? [] : marksOf(l, saved.marks) }));
+  const lessons = day.from ? day.lessons.map((l) => ({ ...l, marks: [] }))
+    : lessonsWithMarks(saved.days, ruDate(now), saved.marks);
+  const session = readSaved(SESSION_KEY);
   let note = null;
   if (day.from) note = `Как ${day.from.slice(0, 5)}. Нажми, чтобы обновить`;
   else if (problem && saved.updated) {
     const { date, time } = saved.updated;
     note = `Оценки от ${date === ruDate(now) ? time : date.slice(0, 5)}. Нажми, чтобы обновить`;
-  } else if (problem) note = `${problem}. Нажми, чтобы обновить`;
+  } else if (session && !session.marks) note = "Оценки не подключены. Нажми, чтобы подключить";
+  else if (problem) note = `${problem}. Нажми, чтобы обновить`;
   return { lessons, holiday: day.holiday, note };
 }
 
@@ -282,6 +304,7 @@ const ICONS = [
   [/физ.*культ|дене|физра/i, "figure.run"],
   [/музык|music/i, "music.note"],
   [/худож|көркем|еңбек|технолог|труд/i, "paintbrush.fill"],
+  [/военн|әскери/i, "shield.fill"],
   [/классн|сынып|тәрбие/i, "person.3.fill"],
 ];
 const iconName = (subject) => (ICONS.find(([re]) => re.test(subject)) || [0, "book.fill"])[1];
@@ -659,9 +682,11 @@ async function refreshFlow(now) {
     }
   }
 
-  if (problem === "Нужен вход" || problem === "Вход устарел") {
+  const current = readSaved(SESSION_KEY);
+  const noMarks = !problem && !current.marks;
+  if (noMarks || problem === "Нужен вход" || problem === "Вход устарел") {
     const go = await message(
-      "Вход в BilimClass",
+      noMarks ? "Подключить оценки" : "Вход в BilimClass",
       "1. Войди в BilimClass.\n2. Открой «Расписание».\n3. Открой «Оценки», если попросит надпись внизу.\n4. Когда надпись станет зелёной, нажми «Close» вверху.",
       ["Начать"], "Отмена"
     );
@@ -677,20 +702,39 @@ async function refreshFlow(now) {
   }
 
   const session = readSaved(SESSION_KEY);
-  const { days, marks } = readSaved(CACHE_KEY) || { days: {}, marks: {} };
+  const { days, marks } = readSaved(CACHE_KEY) || { days: {}, marks: [] };
+  const today = ruDate(now);
   const monday = addDays(now, -((now.getDay() + 6) % 7));
   let lessons = 0;
   let found = 0;
   for (let i = 0; i < 7; i++) {
-    for (const l of (days[ruDate(addDays(monday, i))] || { lessons: [] }).lessons) {
-      lessons++;
-      found += marksOf(l, marks).length;
-    }
+    const date = ruDate(addDays(monday, i));
+    if (!days[date]) continue;
+    lessons += days[date].lessons.length;
+    found += lessonsWithMarks(days, date, marks).filter((l) => l.marks.length).length;
   }
-  const lines = [`Уроков на этой неделе: ${lessons}.`];
-  lines.push(session && session.marks ? `Оценок за эти уроки: ${found}.` : "Оценки не подключены: выйди, войди снова и открой «Оценки».");
+  const byDate = (a, b) => a.split(".").reverse().join().localeCompare(b.split(".").reverse().join());
+  const last = marks.map((m) => m.date).filter(Boolean).sort(byDate).pop();
+  const counts = {
+    lessonsThisWeek: lessons,
+    lessonsWithMarks: found,
+    marksTotal: marks.length,
+    marksToday: marks.filter((m) => m.date === today).length,
+    lastMark: last || null,
+    matchedById: marks.filter((m) => Object.values(days).some((d) => d.lessons.some((l) => (l.ids || []).includes(m.id)))).length,
+  };
+  const lines = [];
+  if (session && session.marks) {
+    lines.push(
+      `Уроков на этой неделе: ${lessons}, с оценками: ${found}.`,
+      `Оценки за четверть: сайт отдал ${marks.length}, за сегодня ${counts.marksToday}.`
+    );
+    if (last) lines.push(`Последняя оценка на сайте: ${last}.`);
+  } else lines.push(`Уроков на этой неделе: ${lessons}.`, "Оценки не подключены: нажми ещё раз и открой страницу «Оценки».");
   if (problem) lines.unshift(`${problem}.`);
-  const report = details || renewal ? { details, renewal } : null;
+  // Оценок на неделе нет совсем: возможно, это ошибка привязки, поэтому даём отправить счётчики.
+  const lost = session && session.marks && lessons > 0 && found === 0;
+  const report = details || renewal || lost ? { details, renewal, counts } : null;
   if (report) lines.push("Нажми «Отправить отчёт» и перешли его разработчику виджета. Имени, пароля и ключа входа в нём нет.");
   const pick = await message(problem ? "Обновилось не всё" : "Готово", lines.join("\n"), report ? ["Понятно", "Отправить отчёт"] : ["Понятно"]);
   if (pick === 1) await ShareSheet.present([JSON.stringify(report, null, 1)]);
