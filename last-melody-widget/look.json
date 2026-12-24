@@ -1,0 +1,16 @@
+{
+  "level": 3,
+  "use": "personal",
+  "core": "The chosen music collection (name, mood), a link that opens it in Yandex Music, next collection, favourite mark; all 7 collections whole in large; title THE LAST MELODY; own track",
+  "asked": "dark fantasy, PS1 low-poly and pixel art, King's Field and gothic RPG menus, muted gold on almost black #090909, blood red #741E26, pale ivory #C9C0A8, a music artifact from a lost 1998 RPG; no neon, no modern Spotify look, no emoji",
+  "ownLook": true,
+  "theme": true,
+  "build": "groceries",
+  "things": ["campfire in a dark wood", "torch-lit dungeon corridor", "ruined castle under the moon", "bard with a lute", "stone gate", "RPG menu window"],
+  "ideas": [
+    {"name": "Pixel window", "body": "a pixel-art scene for each collection, running to the edge, over an almost black menu", "holds": "the scene is the chosen collection; the name in gold and ivory under it", "detail": "no frame, no ornament, no fake player", "own": true, "ground": "#090909 #171717 #A58B58 #C9C0A8 #741E26, dark twin the same", "type": "default", "rows": "name in ivory, mood in ash, a flame at the end", "fit": 5, "calm": false},
+    {"name": "Row of torches", "body": "7 torches on a stone wall, the chosen one lit", "holds": "each torch is a collection, the flame marks the chosen one", "detail": "no scene", "own": true, "ground": "#171717 #252525 #C9782A #C9C0A8, dark twin the same", "type": "default", "rows": "torch, name", "fit": 3, "calm": false},
+    {"name": "Gothic gate", "body": "a pointed stone arch, the collection name stands inside", "holds": "the arch holds the name, its light the mood color", "detail": "no pillars", "own": true, "ground": "#0C141D #2B404F #C9C0A8, dark twin the same", "type": "default", "rows": "small arch, name", "fit": 3, "calm": false},
+    {"name": "Quiet list", "body": "almost black card, ivory names, one gold icon", "holds": "the first line is the chosen collection", "detail": "no picture", "own": false, "ground": "#090909 #C9C0A8 #777777 #A58B58, dark twin the same", "type": "default", "rows": "name and mood", "fit": 4, "calm": true}
+  ]
+}

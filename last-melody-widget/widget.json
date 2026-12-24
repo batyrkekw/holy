@@ -1,0 +1,19 @@
+{"skill": "e73a1e9e.2cce0ca2", "harness": "1.1", 
+  "name": "The Last Melody",
+  "prompt": "THE LAST MELODY: a personal music shell over Yandex Music in the look of a lost PS1 dark fantasy RPG (King's Field, gothic, pixel art, low-poly; almost black, blood red, muted gold, ivory). Collections: Bonfire, The Dungeon, Boss Fight, Forgotten Kingdom, Melancholy, Exploration, The Abyss, each with its own scene. Tapping opens Yandex Music. Favourites, my own track, quick switch between collections. No fake play, pause or progress, no current track. Make the widget yourself, without Scriptable.",
+  "look": {
+    "level": 3,
+    "style": "Pixel window",
+    "idea": "Which music world to enter now",
+    "hero": "The pixel scene of the chosen collection with its name",
+    "archetype": "picture",
+    "palette": "almost black, muted gold, pale ivory, blood red",
+    "type": "serif, names bold, 1 pixel blackletter logo"
+  },
+  "hosts": [],
+  "location": false,
+  "settings": [],
+  "input": true,
+  "connector": null,
+  "updates": []
+}
