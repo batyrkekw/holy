@@ -1,41 +1,80 @@
 // Виджет BilimClass для iPhone (приложение Scriptable).
 // Показывает уроки на сегодня, проценты и оценки за четверть.
 //
-// Пока данные ПРИМЕРНЫЕ: у BilimClass нет открытого описания API.
-// Пункт меню «Собрать отчёт» записывает структуру запросов сайта (без личных
-// данных и значений), по ней дописывается loadDiary().
+// Вход выполняется на самом сайте BilimClass. Ключ входа хранится только на этом
+// телефоне (Keychain) и отправляется только на api.bilimclass.kz. Пароль не сохраняется.
+//
+// Четвертные оценки ещё не подключены: нужен отчёт о структуре их запроса.
 
 const SITE = "https://www.bilimclass.kz/login";
+const SCHEDULE_URL = "https://api.bilimclass.kz/api/v4/os/clientoffice/schedule";
+const SESSION_KEY = "bilimclass.session";
+const CACHE_KEY = "bilimclass.cache";
 const ROWS = { small: 5, medium: 5, large: 12, extraLarge: 12 };
 
 // ---------- Данные ----------
 
-function demoDiary() {
-  return {
-    demo: true,
-    quarter: 2,
-    lessons: [
-      { start: "08:00", end: "08:45", name: "Алгебра", room: "204" },
-      { start: "08:50", end: "09:35", name: "Физика", room: "310" },
-      { start: "09:45", end: "10:30", name: "Қазақ тілі", room: "115" },
-      { start: "10:45", end: "11:30", name: "История Казахстана", room: "208" },
-      { start: "11:35", end: "12:20", name: "Английский язык", room: "301" },
-      { start: "12:25", end: "13:10", name: "Физкультура", room: "зал" },
-    ],
-    grades: [
-      { name: "Алгебра", percent: 87.5, mark: 5 },
-      { name: "Физика", percent: 72, mark: 4 },
-      { name: "Қазақ тілі", percent: 91, mark: 5 },
-      { name: "История Казахстана", percent: 66.4, mark: 4 },
-      { name: "Английский язык", percent: 58, mark: 3 },
-      { name: "Химия", percent: null, mark: null },
-    ],
-  };
+const readSaved = (key) => (Keychain.contains(key) ? JSON.parse(Keychain.get(key)) : null);
+const save = (key, value) => Keychain.set(key, JSON.stringify(value));
+
+const two = (n) => String(n).padStart(2, "0");
+const ruDate = (d) => `${two(d.getDate())}.${two(d.getMonth() + 1)}.${d.getFullYear()}`;
+
+// Тот же запрос, что делает сайт, но на нужную дату.
+function scheduleUrl(session, date) {
+  const params = { ...session.params, date };
+  return SCHEDULE_URL + "?" + Object.keys(params)
+    .map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(params[k])}`).join("&");
 }
 
-// Сюда подключаются настоящие данные, когда будет готов отчёт.
-async function loadDiary() {
-  return demoDiary();
+function parseLessons(json, date) {
+  const day = json.data.days.find((d) => d.dateFormat === date);
+  if (!day) return { lessons: [], holiday: false };
+  const seen = new Set();
+  const lessons = (day.schedule || [])
+    .filter((l) => l.isVisible !== false && l.time && l.time.timeStart && l.time.timeEnd)
+    .map((l) => ({
+      start: l.time.timeStart,
+      end: l.time.timeEnd,
+      name: (l.subject && l.subject.label) || "Урок",
+      room: String((l.cabinet && (l.cabinet.number || l.cabinet.name)) || ""),
+    }))
+    // Один урок может прийти дважды, по разу на подгруппу.
+    .filter((l) => {
+      const key = l.start + l.name;
+      return !seen.has(key) && seen.add(key);
+    })
+    .sort((a, b) => minutes(a.start) - minutes(b.start));
+  return { lessons, holiday: Boolean(day.isHoliday) };
+}
+
+async function loadDiary(now) {
+  const empty = { lessons: [], holiday: false, grades: null, failed: true };
+  const session = readSaved(SESSION_KEY);
+  if (!session) return { ...empty, note: "Открой Scriptable и войди в BilimClass" };
+
+  const date = ruDate(now);
+  let problem;
+  try {
+    const req = new Request(scheduleUrl(session, date));
+    req.headers = session.headers;
+    req.timeoutInterval = 15;
+    const text = await req.loadString();
+    const status = req.response.statusCode;
+    if (status === 200) {
+      const diary = { ...parseLessons(JSON.parse(text), date), grades: null };
+      save(CACHE_KEY, { date, time: `${two(now.getHours())}:${two(now.getMinutes())}`, diary });
+      return diary;
+    }
+    problem = status === 401 ? "Вход устарел, войди заново"
+      : status === 403 ? "Нет доступа (403), выключи VPN"
+      : `Ошибка BilimClass (${status})`;
+  } catch (e) {
+    problem = "Нет связи с BilimClass";
+  }
+  const cache = readSaved(CACHE_KEY);
+  if (cache && cache.date === date) return { ...cache.diary, note: `${problem}. Данные от ${cache.time}` };
+  return { ...empty, note: problem };
 }
 
 // ---------- Виджет ----------
@@ -114,7 +153,9 @@ function buildWidget(diary, family, param, now) {
     const title = now.toLocaleDateString("ru-RU", { weekday: "short", day: "numeric", month: "short" });
     label(col, title, Font.semiboldSystemFont(12), c.dim);
     col.addSpacer(6);
-    if (!diary.lessons.length) label(col, "Уроков нет", Font.systemFont(13), c.text);
+    if (!diary.lessons.length) {
+      label(col, diary.failed ? "Нет данных" : diary.holiday ? "Выходной" : "Уроков нет", Font.systemFont(13), c.text);
+    }
     const current = currentLesson(diary.lessons, now);
     for (const l of visibleLessons(diary.lessons, current, rows)) {
       const row = line(col);
@@ -127,8 +168,12 @@ function buildWidget(diary, family, param, now) {
   };
 
   const drawGrades = (col) => {
-    label(col, `${diary.quarter} четверть`, Font.semiboldSystemFont(12), c.dim);
+    label(col, diary.quarter ? `${diary.quarter} четверть` : "Четверть", Font.semiboldSystemFont(12), c.dim);
     col.addSpacer(6);
+    if (!diary.grades) {
+      label(col, "Ещё не подключено", Font.systemFont(13), c.dim);
+      return;
+    }
     if (!diary.grades.length) label(col, "Оценок пока нет", Font.systemFont(13), c.text);
     for (const g of diary.grades.slice(0, rows)) {
       const row = line(col);
@@ -162,14 +207,16 @@ function buildWidget(diary, family, param, now) {
     drawGrades(column());
   }
   w.addSpacer();
-  if (diary.demo) label(w, "Пример, не настоящие данные", Font.systemFont(9), c.dim);
+  if (diary.note) label(w, diary.note, Font.systemFont(9), c.dim).minimumScaleFactor = 0.7;
   return w;
 }
 
-// ---------- Отчёт о структуре запросов ----------
+// ---------- Вход и отчёт о структуре запросов ----------
 
-// Выполняется внутри страницы BilimClass. Запоминает только адреса запросов,
-// названия полей и типы. Значения (имена, оценки, пароль, токены) не сохраняет.
+// Выполняется внутри страницы BilimClass.
+// records: для отчёта, только адреса запросов, названия полей и типы, без значений.
+// session: параметры и ключ входа из запроса расписания. В отчёт не попадает,
+// остаётся в Keychain этого телефона.
 function pageRecorder() {
   if (window.__bcw) return;
   const SECRET = /pass|token|secret|login|user|name|phone|mail|iin|code|otp|key|session|search/i;
@@ -217,7 +264,7 @@ function pageRecorder() {
     }
     if (a === b || typeof a === "object") return a;
     if (typeof b === "object") return b;
-    return a.split(" | ").includes(b) ? a : a + " | " + b;
+    return [...new Set([...a.split(" | "), ...b.split(" | ")])].join(" | ");
   };
 
   const cleanPath = (p) =>
@@ -255,13 +302,16 @@ function pageRecorder() {
     return "двоичные данные";
   };
 
-  const store = (window.__bcw = { records: [] });
+  const store = (window.__bcw = { records: [], session: null });
 
   const record = (method, url, headers, body, status, text) => {
     try {
       const json = parse(text);
       if (!json) return;
       const u = new URL(url, location.href);
+      if (status === 200 && u.host === "api.bilimclass.kz" && u.pathname === "/api/v4/os/clientoffice/schedule") {
+        store.session = { params: Object.fromEntries(u.searchParams), headers };
+      }
       const names = {};
       for (const k of Object.keys(headers)) {
         const low = k.toLowerCase();
@@ -323,35 +373,46 @@ function pageRecorder() {
     return send.apply(this, arguments);
   };
 
-  // Что сайт хранит у себя (там обычно токен и id школы): только названия и типы.
-  store.storage = () => {
-    const all = {};
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
-      const v = localStorage.getItem(k);
-      all[k] = parse(v) || (/^eyJ[\w-]+\./.test(v) ? "JWT" : v);
-    }
-    const out = shape(all, "", 0);
-    for (const k of Object.keys(out)) if (all[k] === "JWT") out[k] = "JWT";
-    return out;
-  };
+  store.page = () => cleanPath(location.pathname);
 }
 
 const PAGE_TICK = `(${pageRecorder.toString()})();
-JSON.stringify({ records: window.__bcw.records.splice(0), storage: window.__bcw.storage() });`;
+JSON.stringify({
+  records: window.__bcw.records.splice(0),
+  session: window.__bcw.session,
+  page: window.__bcw.page(),
+});`;
+
+// Уже изученное и счётчики посещений в отчёте не нужны.
+const SKIP_HOSTS = /(^|\.)(yandex\.ru|sppopups\.com)$/;
+const SKIP_PATHS = /\/(login|guest\/article|translate-hash|sendpulse|general-banners|static-modal|microservices|system\/settings|related-children|education-years|group-list|clientoffice\/schedule|client-app-survey\/.*|student_scores)$/;
 
 function addToReport(report, chunk) {
+  if (chunk.session) report.session = chunk.session;
+  if (!report.pages.includes(chunk.page)) report.pages.push(chunk.page);
   for (const r of chunk.records) {
+    if (SKIP_HOSTS.test(r.host) || SKIP_PATHS.test(r.path)) continue;
     const key = [r.method, r.host, r.path, Object.keys(r.query).sort().join(",")].join(" ");
     const old = report.requests[key];
     // Из повторов оставляем самый подробный ответ.
     if (!old || JSON.stringify(r).length > JSON.stringify(old).length) report.requests[key] = r;
   }
-  if (Object.keys(chunk.storage).length) report.storage = chunk.storage;
 }
 
-async function collectReport() {
-  const report = { requests: {}, storage: {} };
+// Сколько часов живёт вход. Нужно, чтобы понять, как часто придётся входить.
+function tokenHours(session) {
+  try {
+    const body = session.headers[Object.keys(session.headers).find((k) => /^authorization$/i.test(k))]
+      .split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+    const { iat, exp } = JSON.parse(Data.fromBase64String(body + "=".repeat((4 - (body.length % 4)) % 4)).toRawString());
+    return Math.round((exp - iat) / 360) / 10;
+  } catch (e) {
+    return null;
+  }
+}
+
+async function openSite() {
+  const report = { requests: {}, pages: [], session: null };
   const web = new WebView();
   let startedAt = 0;
   const tick = async () => {
@@ -371,7 +432,7 @@ async function collectReport() {
   timer.invalidate();
   startedAt = 0;
   await Promise.race([Promise.all([loading, tick()]), new Promise((ok) => Timer.schedule(3000, false, ok))]);
-  return { storage: report.storage, requests: Object.values(report.requests) };
+  return report;
 }
 
 async function message(title, text, buttons, cancel) {
@@ -383,34 +444,49 @@ async function message(title, text, buttons, cancel) {
   return a.presentAlert();
 }
 
-async function reportFlow() {
+async function signInFlow() {
   const go = await message(
-    "Отчёт для настройки",
-    "1. Войди в BilimClass.\n2. Открой расписание, дневник и оценки за четверть. На каждой странице подожди, пока всё загрузится.\n3. Нажми «Close» вверху.\n\n" +
-      "В отчёт попадут только адреса запросов и названия полей. Пароль, имя и сами оценки не записываются.",
+    "Вход в BilimClass",
+    "1. Войди в BilimClass.\n2. Открой расписание и подожди, пока оно загрузится.\n3. Открой страницу, где видны четвертные оценки и проценты, и тоже подожди.\n4. Нажми «Close» вверху.",
     ["Начать"], "Отмена"
   );
   if (go !== 0) return;
-  const report = await collectReport();
-  if (!report.requests.length) {
-    await message("Отчёт пустой", "Запросы не записались. Попробуй ещё раз и после входа открой несколько страниц.", ["Понятно"]);
+  const seen = await openSite();
+  if (seen.session) save(SESSION_KEY, seen.session);
+  await message(
+    seen.session ? "Расписание подключено" : "Расписание не поймано",
+    seen.session ? "Виджет будет показывать настоящие уроки." : "Зайди ещё раз и после входа открой страницу расписания.",
+    ["Дальше"]
+  );
+
+  const requests = Object.values(seen.requests);
+  if (!requests.length) {
+    await message("Оценки не записались", "Новых запросов не было. Зайди ещё раз и открой страницу с четвертными оценками.", ["Понятно"]);
     return;
   }
-  const text = JSON.stringify(report, null, 1);
-  await QuickLook.present(text);
-  const send = await message("Готово", `Записано запросов: ${report.requests.length}. Отправить отчёт?`, ["Отправить"], "Не отправлять");
-  if (send === 0) await ShareSheet.present([text]);
+  const text = JSON.stringify({ tokenHours: tokenHours(seen.session), pages: seen.pages, requests }, null, 1);
+  const send = await message(
+    "Отчёт для оценок",
+    `Новых запросов: ${requests.length}. В отчёте только адреса и названия полей, без имени, пароля и самих оценок.`,
+    ["Отправить", "Сначала посмотреть"], "Не отправлять"
+  );
+  if (send === 1) await QuickLook.present(text);
+  if (send === 0 || send === 1) await ShareSheet.present([text]);
 }
 
 // ---------- Запуск ----------
 
+const now = new Date();
 if (config.runsInWidget) {
-  const now = new Date();
-  Script.setWidget(buildWidget(await loadDiary(), config.widgetFamily, args.widgetParameter, now));
+  Script.setWidget(buildWidget(await loadDiary(now), config.widgetFamily, args.widgetParameter, now));
 } else {
-  const pick = await message("BilimClass", "", ["Показать средний виджет", "Показать большой виджет", "Собрать отчёт"], "Закрыть");
-  if (pick === 0) await buildWidget(await loadDiary(), "medium", null, new Date()).presentMedium();
-  if (pick === 1) await buildWidget(await loadDiary(), "large", null, new Date()).presentLarge();
-  if (pick === 2) await reportFlow();
+  const pick = await message("BilimClass", "", ["Войти и подключить", "Показать средний виджет", "Показать большой виджет", "Выйти"], "Закрыть");
+  if (pick === 0) await signInFlow();
+  if (pick === 1) await buildWidget(await loadDiary(now), "medium", null, now).presentMedium();
+  if (pick === 2) await buildWidget(await loadDiary(now), "large", null, now).presentLarge();
+  if (pick === 3) {
+    for (const key of [SESSION_KEY, CACHE_KEY]) if (Keychain.contains(key)) Keychain.remove(key);
+    await message("Готово", "Ключ входа удалён с телефона.", ["Понятно"]);
+  }
 }
 Script.complete();
