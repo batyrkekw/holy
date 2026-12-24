@@ -1,7 +1,7 @@
 // THE LAST MELODY. Пульт к Яндекс Музыке: волны под настроение, любимое, плейлисты. Звук играет в самом приложении Яндекс Музыка.
 // Картинки: свой 3D-рендер в духе PS1 (art/build.cjs), взяты из репозитория по адресу коммита.
 // Логотип на них: Jacquard 24, Copyright 2023 The Soft Type Project Authors, SIL OFL 1.1.
-const ART = "https://raw.githubusercontent.com/batyrkekw/SANA/06ce6af596af80b36af16fb24facfe87f6c2d483/last-melody-widget/img/";
+const ART = "https://raw.githubusercontent.com/batyrkekw/SANA/8564241f650133e5c3702af01192504fd92a2637/last-melody-widget/img/";
 
 // play-vibe запускает волну, seeds выбирает какую: эти имена стоят в открытом коде сайта Яндекс Музыки.
 const SITE = "https://music.yandex.ru/", wave = seed => "play-vibe?seeds=" + seed + "&openPlayer=true";
