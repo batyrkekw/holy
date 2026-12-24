@@ -1,30 +1,22 @@
 {
- "skill": "e73a1e9e.5e090da2",
+ "skill": "e73a1e9e.4a65de20",
  "harness": "1.1",
  "name": "The Last Melody",
- "prompt": "THE LAST MELODY: a mini player for Yandex Music and a cool background, nothing else: my picture of a knight in flowers in PS1 dark fantasy style, the track name and artist, arrows to change the music, and a button to listen in Yandex Music. No wave button. The other PS1 scenes are optional backgrounds. Yandex Music plays the sound; the widget cannot read what plays there, so it shows no progress bar.",
+ "prompt": "THE LAST MELODY: just My Wave (Моя волна) of Yandex Music over a cool background, my picture of a knight in flowers in PS1 dark fantasy style. One button starts the wave. No chart, no other songs, no slider. The other PS1 scenes are optional backgrounds. Yandex Music plays the sound.",
  "look": {
   "level": 3,
   "style": "PS1 scene",
-  "idea": "Which track to play now",
-  "hero": "The knight picture with the track and its artist",
+  "idea": "Start My Wave",
+  "hero": "The knight picture with Моя волна",
   "archetype": "picture",
   "palette": "near black, blood red, muted gold, ivory; each scene its own light",
   "type": "serif, names bold, pixel blackletter logo in the picture"
  },
  "hosts": [
-  "raw.githubusercontent.com",
-  "rss.marketingtools.apple.com"
+  "raw.githubusercontent.com"
  ],
  "location": false,
  "settings": [],
  "connector": null,
- "updates": [
-  {
-   "kind": "poll",
-   "origin": "inferred",
-   "minutes": 360
-  }
- ],
- "input": true
+ "updates": []
 }
