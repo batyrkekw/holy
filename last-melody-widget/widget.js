@@ -1,7 +1,7 @@
 // THE LAST MELODY. Пульт к Яндекс Музыке: волны под настроение, любимое, плейлисты. Звук играет в самом приложении Яндекс Музыка.
 // Картинки: свой 3D-рендер в духе PS1 (art/build.cjs), взяты из репозитория по адресу коммита.
 // Логотип на них: Jacquard 24, Copyright 2023 The Soft Type Project Authors, SIL OFL 1.1.
-const ART = "https://raw.githubusercontent.com/batyrkekw/SANA/f4fdbb573277485d7f8379ac67ae0bd8dbc27c70/last-melody-widget/img/";
+const ART = "https://raw.githubusercontent.com/batyrkekw/SANA/06ce6af596af80b36af16fb24facfe87f6c2d483/last-melody-widget/img/";
 
 // play-vibe запускает волну, seeds выбирает какую: эти имена стоят в открытом коде сайта Яндекс Музыки.
 const SITE = "https://music.yandex.ru/", wave = seed => "play-vibe?seeds=" + seed + "&openPlayer=true";
@@ -19,7 +19,7 @@ const SOURCES = [
 ];
 const WAVES = SOURCES.filter(c => c.play), LIKED = SOURCES[8], LISTS = SOURCES[9];
 
-const BG = "#070708", STONE = "#1D1B20", EDGE = "#4A4030", BLOOD = "#5E151C", GOLD = "#A58B58", IVORY = "#D9D0B8", ASH = "#9C9484";
+const BG = "#060606", STONE = "#1D1B20", EDGE = "#4A4030", BLOOD = "#5E151C", GOLD = "#A58B58", IVORY = "#D9D0B8", ASH = "#9C9484";
 const FULL = { maxWidth: "infinity", maxHeight: "infinity" }, LEFT = { maxWidth: "infinity", frameAlign: "leading" };
 const settingsOf = ctx => ctx.settings ?? Object.fromEntries(Object.entries(widget.settings).map(([key, s]) => [key, s.default]));
 const indexOf = ctx => {
@@ -68,7 +68,7 @@ widget = {
   extraWide: ctx => widget.render(ctx),
   render(ctx) {
     const W = ctx.width, H = ctx.height, f = ctx.family, c = SOURCES[indexOf(ctx)];
-    const root = { fullBleed: true, padding: 0, containerBackground: { linear: [BG, BG] }, color: IVORY, tint: GOLD, design: "serif", ...FULL };
+    const root = { fullBleed: true, padding: 0, background: BG, containerBackground: { linear: [BG, BG] }, color: IVORY, tint: GOLD, design: "serif", ...FULL };
 
     if (f === "small") return ZStack({ ...root, align: "bottom" }, picture(c.art + "-small", W, H, c.mood, { id: c.id, transition: "opacity" }),
       VStack({ align: "leading", spacing: 8, width: W, padding: { horizontal: 16, bottom: 16 } },

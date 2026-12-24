@@ -5,7 +5,7 @@ const src = ['01-core', '02-surface', '03-fonts', '04-codec', '05-text', '06-eng
 vm.runInThisContext(src + ';globalThis.X={SCENES,FONTS,Scene3D}');
 const { SCENES, FONTS, Scene3D } = globalThis.X;
 Scene3D.prototype.toSurface = function () { return { w: this.w, h: this.h, fb: this.fb }; };
-const OUT = path.join(__dirname, '..', 'img'), UP = 4, BG = [7, 7, 8];
+const OUT = path.join(__dirname, '..', 'img'), UP = 4, BG = [6, 6, 6];
 const clamp01 = (v) => (v < 0 ? 0 : v > 1 ? 1 : v), step = (a, b, v) => { const t = clamp01((v - a) / (b - a)); return t * t * (3 - 2 * t); };
 
 // gain: яркость, gamma: глубина теней, sat: насыщенность, tint: оттенок теней. fx, fy: где главный предмет сцены.
