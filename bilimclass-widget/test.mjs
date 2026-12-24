@@ -5,7 +5,7 @@ import test from "node:test";
 const source = readFileSync(new URL("./BilimClass.js", import.meta.url), "utf8");
 // Берём только функции, без блока запуска, которому нужен Scriptable.
 const library = source.slice(0, source.indexOf("// ---------- Запуск"));
-const names = "dayState, nextRefresh, visibleLessons, parseWeek, parseMarks, marksOf, markText, pickDay, scheduleUrl, marksUrl, iconName";
+const names = "dayState, nextRefresh, visibleLessons, parseWeek, parseMarks, marksOf, markText, pickDay, scheduleUrl, marksUrls, describeFailure, iconName";
 const lib = new Function(`${library}; return { ${names} };`)();
 
 const at = (h, m) => new Date(2026, 0, 12, h, m);
@@ -66,14 +66,24 @@ test("оценки попадают к своему уроку, пустые п�
   assert.equal(lib.markText({ label: "", mark: 4, max: 5 }), "4/5");
 });
 
-test("запросы: дата расписания и период оценок", () => {
-  const params = (url) => Object.fromEntries(new URL(url).searchParams);
-  assert.deepEqual(params(lib.scheduleUrl({ params: { schoolId: "1", date: "01.01.2020" } }, at(9, 0))), { schoolId: "1", date: "12.01.2026" });
-  const same = { userId: "u", dateFrom: "2026-01-08T00:00:00.000Z", dateTo: "2026-03-20T23:59:59.000Z" };
-  assert.deepEqual(params(lib.marksUrl({ params: same }, at(9, 0))), same);
-  const old = { userId: "u", dateFrom: "2025-11-05T00:00:00.000Z", dateTo: "2025-12-30T23:59:59.000Z" };
-  assert.deepEqual(params(lib.marksUrl({ params: old }, at(9, 0))),
-    { userId: "u", dateFrom: "2026-01-05T00:00:00.000Z", dateTo: "2026-01-19T23:59:59.000Z" });
+test("запросы: меняются только даты, остальное как у сайта", () => {
+  assert.equal(lib.scheduleUrl({ search: "?schoolId=1&date=01.01.2020&x[]=a&x[]=b" }, at(9, 0)).split("?")[1],
+    "schoolId=1&date=12.01.2026&x[]=a&x[]=b");
+  const same = "?userId=u&dateFrom=2026-01-08T00:00:00.000Z&dateTo=2026-03-20T23:59:59.000Z";
+  assert.deepEqual(lib.marksUrls({ search: same }, at(9, 0)).map((u) => "?" + u.split("?")[1]), [same]);
+  const old = "?userId=u&dateFrom=2025-11-05T00:00:00%2B05:00&dateTo=2025-12-30T23:59:59%2B05:00";
+  const [moved, quarter] = lib.marksUrls({ search: old }, at(9, 0));
+  assert.deepEqual(Object.fromEntries(new URL(moved).searchParams),
+    { userId: "u", dateFrom: "2026-01-05T00:00:00+05:00", dateTo: "2026-01-19T23:59:59+05:00" });
+  assert.ok(quarter.endsWith(old));
+});
+
+test("описание ошибки не содержит личных данных", () => {
+  const text = JSON.stringify(lib.describeFailure(
+    "https://journal-service.bilimclass.kz/diary/quarter?userId=abc-123&dateFrom=2026-01-05",
+    { headers: { "x-school-id": "55555", external: "true" } }, 500, JSON.stringify({ message: "Нет ученика Иван 030405", data: null })));
+  for (const s of ["abc", "123", "55555", "Иван", "030405"]) assert.ok(!text.includes(s), s);
+  for (const s of ["2026-01-05", "message, data", "500", "userId=aaa-999"]) assert.ok(text.includes(s), s);
 });
 
 test("без входа: сегодняшний день, потом тот же день прошлых недель", () => {

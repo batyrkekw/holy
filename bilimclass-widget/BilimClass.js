@@ -11,9 +11,9 @@
 const SITE = "https://www.bilimclass.kz/login";
 const SCHEDULE_URL = "https://api.bilimclass.kz/api/v4/os/clientoffice/schedule";
 const MARKS_URL = "https://journal-service.bilimclass.kz/diary/quarter";
-const SESSION_KEY = "bilimclass.login";
+const SESSION_KEY = "bilimclass.signin";
 const CACHE_KEY = "bilimclass.days";
-const OLD_KEYS = ["bilimclass.session", "bilimclass.cache"];
+const OLD_KEYS = ["bilimclass.session", "bilimclass.cache", "bilimclass.login"];
 const WEEKS_AHEAD = 4;
 
 // ---------- Хранение и даты ----------
@@ -86,26 +86,53 @@ function markText(m, short) {
 
 // ---------- Загрузка ----------
 
-const query = (params) =>
-  Object.keys(params).map((k) => `${encodeURIComponent(k)}=${encodeURIComponent(params[k])}`).join("&");
+// Строку параметров берём у сайта как есть и меняем в ней только даты.
+const setParam = (search, name, value) =>
+  search.replace(new RegExp(`([?&]${name}=)[^&]*`), (_, start) => start + encodeURIComponent(value));
+const getParam = (search, name) => {
+  const found = new RegExp(`[?&]${name}=([^&]*)`).exec(search);
+  return found ? decodeURIComponent(found[1]) : "";
+};
+const isoDay = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
 
-// Те же запросы, что делает сайт, но на нужную дату.
-const scheduleUrl = (saved, date) => `${SCHEDULE_URL}?${query({ ...saved.params, date: ruDate(date) })}`;
+const scheduleUrl = (saved, date) => SCHEDULE_URL + setParam(saved.search, "date", ruDate(date));
 
-function marksUrl(saved, now) {
-  const iso = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
-  const { dateFrom, dateTo } = saved.params;
-  const today = iso(now);
-  // Пока идёт та же четверть, период оставляем как у сайта, иначе берём две недели вокруг сегодня.
-  if (dateFrom.slice(0, 10) <= today && today <= dateTo.slice(0, 10)) return `${MARKS_URL}?${query(saved.params)}`;
-  return `${MARKS_URL}?${query({
-    ...saved.params,
-    dateFrom: iso(addDays(now, -7)) + dateFrom.slice(10),
-    dateTo: iso(addDays(now, 7)) + dateTo.slice(10),
-  })}`;
+const coversDay = (search, day) =>
+  getParam(search, "dateFrom").slice(0, 10) <= day && day <= getParam(search, "dateTo").slice(0, 10);
+
+// Адреса запроса оценок по порядку попыток. Если сохранённая четверть уже не идёт,
+// сначала просим две недели вокруг сегодня, а если сайт откажет, то саму четверть.
+function marksUrls(saved, now) {
+  const { search } = saved;
+  if (coversDay(search, isoDay(now))) return [MARKS_URL + search];
+  const near = (name, days) => isoDay(addDays(now, days)) + getParam(search, name).slice(10);
+  const moved = setParam(setParam(search, "dateFrom", near("dateFrom", -7)), "dateTo", near("dateTo", 7));
+  return [MARKS_URL + moved, MARKS_URL + search];
 }
 
 class SiteError extends Error {}
+
+// Описание неудачного запроса без личных данных: буквы и цифры заменены на a и 9,
+// настоящими остаются только даты и учебный год.
+function describeFailure(url, saved, status, text) {
+  const mask = (v) => String(v).replace(/\d/g, "9").replace(/\p{L}/gu, "a");
+  const [address, search = ""] = url.split("?");
+  const params = search.split("&").map((p) => {
+    const [name, value = ""] = p.split("=");
+    return `${name}=${/^(date|dateFrom|dateTo|eduYear)$/.test(name) ? value : mask(decodeURIComponent(value))}`;
+  });
+  const headers = Object.keys(saved.headers).map((k) => `${k}: ${mask(saved.headers[k])}`);
+  let answer = "не JSON";
+  try {
+    const json = JSON.parse(text);
+    answer = Object.keys(json).filter((k) => /^[a-z_]{2,30}$/i.test(k)).join(", ");
+    const reason = json.message || json.error;
+    if (typeof reason === "string") answer += ` | ${reason.slice(0, 200).replace(/\d/g, "9").replace(/[а-яёәғқңөұүһі]/gi, "a")}`;
+  } catch (e) {
+    // Ответ не JSON, его текст не нужен.
+  }
+  return { address, status, params, headers, answer };
+}
 
 async function getJson(url, saved, auth) {
   const req = new Request(url);
@@ -119,32 +146,55 @@ async function getJson(url, saved, auth) {
   }
   const status = req.response.statusCode;
   if (status === 401) throw Object.assign(new SiteError("Вход устарел"), { expired: true });
-  if (status === 403) throw new SiteError("Нет доступа, выключи VPN");
-  if (status !== 200) throw new SiteError(`Ошибка BilimClass (${status})`);
+  const details = status === 200 ? null : describeFailure(url, saved, status, text);
+  if (status === 403) throw Object.assign(new SiteError("Нет доступа, выключи VPN"), { details });
+  if (status !== 200) throw Object.assign(new SiteError(`Ошибка BilimClass (${status})`), { details });
   return JSON.parse(text);
 }
 
-// Обновляет сохранённые данные. Возвращает текст проблемы или null.
+// Обновляет сохранённые данные. Расписание и оценки независимы: если не пришло одно,
+// другое всё равно сохраняется. problem: текст для человека или null.
 async function update(now, weeks) {
   const session = readSaved(SESSION_KEY);
-  if (!session) return "Нужен вход";
-  if (session.expired) return "Вход устарел";
+  if (!session) return { problem: "Нужен вход" };
+  if (session.expired) return { problem: "Вход устарел" };
   const saved = { marks: {}, ...(readSaved(CACHE_KEY) || { days: {} }) };
   let problem = null;
-  try {
-    for (let i = 0; i < weeks; i++) {
-      const date = addDays(now, i * 7);
-      Object.assign(saved.days, parseWeek(await getJson(scheduleUrl(session.schedule, date), session.schedule, session.auth), date));
-    }
-    if (session.marks) {
-      const fresh = parseMarks(await getJson(marksUrl(session.marks, now), session.marks, session.auth));
-      Object.assign(saved.marks, fresh);
-      saved.updated = { date: ruDate(now), time: clock(now) };
-    }
-  } catch (e) {
-    problem = e instanceof SiteError ? e.message : "BilimClass ответил непонятно";
+  let details = null;
+  const fail = (e, what) => {
     if (e.expired) save(SESSION_KEY, { ...session, expired: true });
+    const known = e instanceof SiteError;
+    // Эти слова проверяет refreshFlow, поэтому про вход пишем без уточнений.
+    problem = e.expired ? e.message : `${what}: ${known ? e.message[0].toLowerCase() + e.message.slice(1) : "непонятный ответ"}`;
+    details = e.details || (known ? null : { what, error: String(e.message) });
+  };
+
+  for (let i = 0; i < weeks && !problem; i++) {
+    const date = addDays(now, i * 7);
+    try {
+      Object.assign(saved.days, parseWeek(await getJson(scheduleUrl(session.schedule, date), session.schedule, session.auth), date));
+    } catch (e) {
+      // Далёких недель на сайте может ещё не быть, это не ошибка.
+      if (i > 0 && !e.expired) break;
+      fail(e, "Расписание");
+    }
   }
+  if (session.marks && !session.expired && problem !== "Вход устарел") {
+    const urls = marksUrls(session.marks, now);
+    for (let i = 0; i < urls.length; i++) {
+      try {
+        Object.assign(saved.marks, parseMarks(await getJson(urls[i], session.marks, session.auth)));
+        saved.updated = { date: ruDate(now), time: clock(now) };
+        break;
+      } catch (e) {
+        if (e.expired || i === urls.length - 1) {
+          fail(e, "Оценки");
+          break;
+        }
+      }
+    }
+  }
+
   // Старше 4 недель не храним. Оценки держим только для сохранённых уроков.
   const days = {};
   const marks = {};
@@ -155,7 +205,7 @@ async function update(now, weeks) {
     for (const l of days[key].lessons) for (const id of l.ids || []) if (saved.marks[id]) marks[id] = saved.marks[id];
   }
   save(CACHE_KEY, { updated: saved.updated, days, marks });
-  return problem;
+  return { problem, details };
 }
 
 // Что показать на дату по сохранённым данным.
@@ -171,7 +221,7 @@ function pickDay(days, now) {
 }
 
 async function loadDiary(now) {
-  const problem = await update(now, 1);
+  const { problem } = await update(now, 1);
   const saved = readSaved(CACHE_KEY);
   const day = saved && pickDay(saved.days, now);
   if (!day) return { lessons: [], failed: problem || "Нет данных" };
@@ -449,7 +499,7 @@ function refreshLink() {
 // оценки, и запоминает параметры и ключ этих двух запросов. known: что уже известно.
 function pageHook(known) {
   if (window.__bcw) return;
-  const store = (window.__bcw = { schedule: null, marks: null, auth: null, page: null, renewal: null });
+  const store = (window.__bcw = { schedule: null, marks: null, auth: null, page: null, student: null, renewal: null });
 
   const show = (text, color) => {
     const box = document.getElementById("bcw") || document.createElement("div");
@@ -487,12 +537,18 @@ function pageHook(known) {
       for (const k of Object.keys(sent)) headers[k.toLowerCase()] = sent[k];
       store.auth = headers.authorization;
       delete headers.authorization;
-      store[kind] = { params: Object.fromEntries(u.searchParams), headers };
-      if (kind === "schedule") store.page = location.href;
+      const day = (name) => (u.searchParams.get(name) || "").slice(0, 10);
+      const today = kind === "marks" && day("dateFrom") <= known.today && known.today <= day("dateTo");
+      // Из нескольких открытых четвертей нужна та, что идёт сейчас.
+      if (kind === "schedule" || today || !store.marks || !store.marks.today) store[kind] = { search: u.search, headers, today };
+      if (kind === "schedule") {
+        store.page = location.href;
+        store.student = u.searchParams.get("studentSchoolUuid");
+      }
 
-      const student = store.schedule && store.schedule.params.studentSchoolUuid;
       if (!store.schedule) show("Теперь открой «Расписание»", "#0b7285");
-      else if (store.marks || (known.marks && known.student === student)) show("Готово! Нажми «Close» вверху", "#14804a");
+      else if ((store.marks && store.marks.today) || (known.marks && known.student === store.student)) show("Готово! Нажми «Close» вверху", "#14804a");
+      else if (store.marks) show("Выбери текущую четверть. Если уже каникулы, нажми «Close»", "#0b7285");
       else show("Расписание есть. Теперь открой «Оценки»", "#0b7285");
     } catch (e) {
       // Не мешаем сайту.
@@ -538,9 +594,9 @@ const sleep = (ms) => new Promise((ok) => Timer.schedule(ms, false, ok));
 
 // Открывает сайт и собирает данные входа. show=false: тихо, без окна, до 12 секунд.
 // Срабатывает, если сайт сам помнит вход.
-async function openSite(old, show) {
-  const student = old && old.schedule.params.studentSchoolUuid;
-  const known = { marks: Boolean(old && old.marks), student };
+async function openSite(old, show, today) {
+  const student = old && old.student;
+  const known = { marks: Boolean(old && old.marks && coversDay(old.marks.search, today)), student, today };
   const code = `(${pageHook.toString()})(${JSON.stringify(known)}); JSON.stringify(window.__bcw);`;
   const seen = {};
   const web = new WebView();
@@ -565,12 +621,13 @@ async function openSite(old, show) {
   startedAt = 0;
   await Promise.race([tick(), sleep(3000)]);
 
-  const same = old && (!seen.schedule || seen.schedule.params.studentSchoolUuid === student);
+  const same = old && (!seen.schedule || seen.student === student);
   const session = {
     auth: seen.auth,
     schedule: seen.schedule || (same ? old.schedule : null),
     marks: seen.marks || (same ? old.marks : null),
     page: seen.page || (same ? old.page : null),
+    student: seen.student || student,
   };
   // Другой ученик: чужие сохранённые уроки и оценки не показываем.
   if (session.auth && session.schedule && old && !same) forget([CACHE_KEY]);
@@ -589,16 +646,16 @@ async function message(title, text, buttons, cancel) {
 async function refreshFlow(now) {
   forget(OLD_KEYS);
   let old = readSaved(SESSION_KEY);
-  let problem = await update(now, WEEKS_AHEAD);
+  let { problem, details } = await update(now, WEEKS_AHEAD);
   let renewal = null;
 
   // Вход кончился: сначала пробуем продлить его без окна.
   if (problem === "Вход устарел" && old.page) {
-    const quiet = await openSite(old, false);
+    const quiet = await openSite(old, false, isoDay(now));
     renewal = quiet.renewal;
     if (quiet.session) {
       save(SESSION_KEY, quiet.session);
-      problem = await update(now, WEEKS_AHEAD);
+      ({ problem, details } = await update(now, WEEKS_AHEAD));
     }
   }
 
@@ -609,14 +666,14 @@ async function refreshFlow(now) {
       ["Начать"], "Отмена"
     );
     if (go !== 0) return;
-    const opened = await openSite(old, true);
+    const opened = await openSite(old, true, isoDay(now));
     renewal = opened.renewal || renewal;
     if (!opened.session) {
       await message("Расписание не поймано", "Зайди ещё раз и после входа открой страницу расписания.", ["Понятно"]);
       return;
     }
     save(SESSION_KEY, opened.session);
-    problem = await update(now, WEEKS_AHEAD);
+    ({ problem, details } = await update(now, WEEKS_AHEAD));
   }
 
   const session = readSaved(SESSION_KEY);
@@ -633,10 +690,10 @@ async function refreshFlow(now) {
   const lines = [`Уроков на этой неделе: ${lessons}.`];
   lines.push(session && session.marks ? `Оценок за эти уроки: ${found}.` : "Оценки не подключены: выйди, войди снова и открой «Оценки».");
   if (problem) lines.unshift(`${problem}.`);
-  const buttons = renewal ? ["Понятно", "Отправить данные о продлении"] : ["Понятно"];
-  if (renewal) lines.push("Нашлось, как сайт продлевает вход. Отправь это разработчику виджета: там только адрес и названия полей.");
-  const pick = await message(problem ? "Обновилось не всё" : "Готово", lines.join("\n"), buttons);
-  if (pick === 1) await ShareSheet.present([JSON.stringify(renewal, null, 1)]);
+  const report = details || renewal ? { details, renewal } : null;
+  if (report) lines.push("Нажми «Отправить отчёт» и перешли его разработчику виджета. Имени, пароля и ключа входа в нём нет.");
+  const pick = await message(problem ? "Обновилось не всё" : "Готово", lines.join("\n"), report ? ["Понятно", "Отправить отчёт"] : ["Понятно"]);
+  if (pick === 1) await ShareSheet.present([JSON.stringify(report, null, 1)]);
 }
 
 async function signOut() {
