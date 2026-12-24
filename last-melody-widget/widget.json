@@ -1,13 +1,13 @@
 {
- "skill": "e73a1e9e.5fa87bd5",
+ "skill": "e73a1e9e.5e090da2",
  "harness": "1.1",
  "name": "The Last Melody",
- "prompt": "THE LAST MELODY: a player for Yandex Music in the look of a lost PS1 dark fantasy RPG (low-poly, gothic, very dark, beautiful): see track names, a slider, switch tracks and open them in Yandex Music, start My Wave (Моя волна) and waves by mood and activity, my liked tracks and my playlists. My picture of a knight in flowers, made PS1, is the main background, the other scenes are optional. Yandex Music itself plays the sound. The slider is the place in the chart, never a made-up progress of the song.",
+ "prompt": "THE LAST MELODY: a mini player for Yandex Music and a cool background, nothing else: my picture of a knight in flowers in PS1 dark fantasy style, the track name and artist, arrows to change the music, and a button to listen in Yandex Music. No wave button. The other PS1 scenes are optional backgrounds. Yandex Music plays the sound; the widget cannot read what plays there, so it shows no progress bar.",
  "look": {
   "level": 3,
   "style": "PS1 scene",
   "idea": "Which track to play now",
-  "hero": "The knight picture with the track, its artist and the slider",
+  "hero": "The knight picture with the track and its artist",
   "archetype": "picture",
   "palette": "near black, blood red, muted gold, ivory; each scene its own light",
   "type": "serif, names bold, pixel blackletter logo in the picture"
