@@ -1,0 +1,15 @@
+{
+  "level": 3,
+  "use": "personal",
+  "core": "Followers count and its change since the last update; Total Likes; Following; Total Videos; latest video with title, date, Views, Likes, Comments, Shares; several latest videos; date of the last update; N/A where data is missing",
+  "asked": "dark fantasy PS1: dark background, ruins, gothic elements, muted red, grey and gold, pixel elements, old RPG, an ancient book or traveller's journal, the title The Creator's Grimoire, readable and not overloaded with decoration",
+  "theme": true,
+  "build": "digest",
+  "things": ["ruined pixel towers", "blood moon", "grimoire page", "lit gothic window", "RPG stat sheet", "wax seal"],
+  "ideas": [
+    {"name": "Skyline of ruins", "body": "a row of pixel towers in stone grey on near-black, the newest one gold, under a dark red moon", "holds": "each tower is one video, its height is the views", "detail": "no scene, no texture, no frames", "own": false, "ground": "#0E0B10, #1B161D, #4A4148, #C9A050, #8E2F2A; dark twin the same", "type": "default", "rows": "title over Views, Likes, Comments, Shares, a small gold gain", "fit": 5, "calm": false},
+    {"name": "RPG stat sheet", "body": "a hero's sheet with four pixel stat bars in blood red", "holds": "bars show share of gains since the last update", "detail": "no portrait, no inventory", "own": false, "ground": "#120D10, #241A1D, #7A2A26, #D8CDB8; dark twin the same", "type": "default", "rows": "stat name at the left, number at the right", "fit": 4, "calm": false},
+    {"name": "Lit windows", "body": "one tall gothic wall with a grid of arched windows", "holds": "lit windows count new followers", "detail": "no moon, no towers", "own": false, "ground": "#0F0D12, #262229, #D49A4A; dark twin the same", "type": "default", "rows": "plain rows under the wall", "fit": 3, "calm": false},
+    {"name": "Plain journal", "body": "a quiet dark page with ink text and one gold line of followers over time", "holds": "the line shows followers by update", "detail": "no ruins", "own": false, "ground": "#141216, #E6DDCB, #C9A050; dark twin the same", "type": "default", "rows": "title and one meta line", "fit": 4, "calm": true}
+  ]
+}

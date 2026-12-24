@@ -1,0 +1,19 @@
+{"skill": "e73a1e9e.e0a95552", "harness": "1.1", 
+  "name": "Creator's Grimoire",
+  "prompt": "TikTok-статистика моего аккаунта в стиле dark fantasy PS1: Followers, Following, Total Likes, Total Videos, последние видео с датой, Views, Likes, Comments, Shares и изменениями между обновлениями. Удобное ручное обновление, дата последнего обновления, N/A вместо отсутствующих данных, ничего фиктивного.",
+  "look": {
+    "level": 3,
+    "style": "Skyline of ruins",
+    "idea": "How my TikTok grew since the last update",
+    "hero": "Pixel number of followers over a skyline of ruined towers",
+    "archetype": "chart",
+    "palette": "near-black, stone grey, bone ink, old gold, blood red",
+    "type": "default with pixel numerals"
+  },
+  "hosts": ["www.tiktok.com", "tiktok.com"],
+  "location": false,
+  "settings": [],
+  "connector": null,
+  "feed": true,
+  "updates": [{ "kind": "chat", "origin": "asked", "words": "удобное ручное обновление" }]
+}
