@@ -1,0 +1,7 @@
+node_modules/
+.DS_Store
+# personal finance files must never be committed
+treasury-backup-*.json
+treasury-operations-*.csv
+*.pdf
+!tests/fixtures/statement-invented.pdf

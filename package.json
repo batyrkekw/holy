@@ -1,0 +1,13 @@
+{
+  "name": "forgotten-treasury",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Local-first personal finance ledger. No build step: open index.html from any static server.",
+  "scripts": {
+    "start": "node tools/serve.mjs",
+    "stamp": "node tools/stamp-sw.mjs",
+    "test": "node --test tests/unit.test.mjs",
+    "test:e2e": "node tests/e2e.mjs"
+  }
+}
