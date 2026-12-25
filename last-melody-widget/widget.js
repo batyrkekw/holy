@@ -1,6 +1,6 @@
 // THE LAST MELODY. Картинка и запуск «Моей волны». Звук играет в самом приложении Яндекс Музыка.
 // Картинки: рыцарь владельца и свой 3D-рендер в духе PS1 (art/build.cjs), взяты из репозитория по адресу коммита.
-const ART = "https://raw.githubusercontent.com/batyrkekw/SANA/b2923bad65c4b04c6dd9f4ccc9bebf1916a6d34f/last-melody-widget/img/";
+const ART = "https://raw.githubusercontent.com/batyrkekw/holy/8962311381227615094c63ccf6840d4637937b2a/last-melody-widget/img/";
 const WAVE = "https://music.yandex.ru/play-vibe";
 
 const BG = "#060606", BLOOD = "#5E151C", GOLD = "#A58B58", IVORY = "#D9D0B8", ASH = "#9C9484";
